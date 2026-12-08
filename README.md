@@ -408,7 +408,7 @@ DSH 版是 DeepSeek Harness 的 cordis 宿主插件，包名 `dsh-working-activi
 - **模型自述**：`narrate: true` 时注入 `⏵` 约定并实时展示。
 - **双语文案**：中 / 英两套池，`lang: auto | zh | en`，跟随 dsh-tui 的语言链。
 - **任务级总用时**：`总` 跨用户插话累计；回合进行中插话留在 `next-turn` 队列，任务继续，回合结束且队列为空才结束任务。done 摘要的工具数、思考/干活耗时与 token 也按任务聚合。
-- **紧凑 HUD**：`ctx 62%`（阈值告警）、`2/5 待办`、后台任务、子代理 / Agent Team、目标、计划、排队输入；逐项可关，宿主缺少的信号不显示。
+- **紧凑 HUD**：`ctx 62%`（阈值告警）、`2/5 待办`、后台任务、子代理 / Agent Team 成员与活跃 `teamTasks`（兼容 `0.2.2+` 毕业后的持续队友）、目标、计划、排队输入；逐项可关，宿主缺少的信号不显示。
 - **无侵入**：不注册工具、不追加 surface 事件、不进入模型历史。
 
 ## 安装
@@ -417,7 +417,7 @@ DSH 版是 DeepSeek Harness 的 cordis 宿主插件，包名 `dsh-working-activi
 dsh plugin --profile <profile> add dsh-working-activity
 ```
 
-本包是自挂载 bundle：`dsh plugin` 安装后，CLI 的 reconcile 步骤把它追加进 profile 的 `dsh.profile.bundles`，启动时 `cordis.patch.yml` 把 `working-activity` 行插入组合树。调整配置时，在 profile 用户层按 id 覆盖，不要插入第二个同 id 行：
+本包是自挂载 bundle，全部 12 项框架 `peerDependencies` 在 `peerDependenciesMeta` 中均标为 `optional: true`（避免拉下重复宿主副本，且不因冻结于 `0.2.0-rc.2` 的 `@deepseek-ai/dsh-invariants` 等可选服务阻塞安装）：`dsh plugin` 安装后，CLI 的 reconcile 步骤把它追加进 profile 的 `dsh.profile.bundles`，启动时 `cordis.patch.yml` 把 `working-activity` 行插入组合树。调整配置时，在 profile 用户层按 id 覆盖，不要插入第二个同 id 行：
 
 ```yaml
 - id: working-activity
@@ -431,11 +431,11 @@ TUI 场景请直接安装 `dsh-tui`：本包作为它的依赖自动挂载，不
 
 | 界面 | 传输 | 说明 |
 |---|---|---|
-| TUI（`dsh-tui`） | `workingActivity` 投影 | dsh-tui 通过 `@deepseek-harness-tui/dsh-tui/working-activity` 挂载本包，固定 `publish: false`，在状态行渲染投影值；同时复用本包的 `./frames` 与 `./config`。 |
-| Web UI | `workingActivity` 投影 | 客户端 bundle 在 `conversation.input.dock` 注册一行状态（id `activity`，order `15`）；`useProjection('workingActivity')` 读取。空闲 / 首个值之前不渲染，活跃相位在客户端本地重算耗时。 |
+| TUI（`dsh-tui`） | `workingActivity` 投影 | dsh-tui 通过 `@deepseek-harness-tui/dsh-tui/working-activity` 挂载本包，固定 `publish: false`，在状态行渲染投影值；同时复用本包的 `./frames`、`./config`、`./lang` 与 `./projection` 子路径导出。 |
+| Web UI | `workingActivity` 投影 | 客户端 bundle 在 `conversation.input.dock` 注册一行状态（id `activity`，order `15`）；`useProjection('workingActivity')` 读取。空闲 / 首个值之前不渲染，支持 `stalled`（`approval` / `retry` / `compaction`）与 `failed` 视觉状态，活跃相位在多面板客户端各自本地重算耗时并在页面隐藏时暂停。 |
 | 桌面 GUI | `workingActivity` 投影 | 与 Web UI 共用 `platform: "web"` 客户端入口、dock 座位与 `useProjection`；插件运行在内核 Web 客户端，peer 同时覆盖 React 18 / 19。 |
 
-Web 端不再需要 `dsh-client-runtime` 补丁：`activity/status` 事件搬运方案已退役，投影是唯一通道。`publish: true` 仅用于重放会话日志的消费者：`0.2.x` 上写入 ignorable 的 `plugin:working-activity/status` 记录，不会影响 resume；旧线降级为 legacy `activity/status` 事件，由类型注册垫片兜底。
+Web 端不再需要 `dsh-client-runtime` 补丁：`activity/status` 事件搬运方案已退役，投影是唯一通道。`publish: true` 仅用于重放会话日志的消费者：`0.2.x` 上写入 ignorable 的 `plugin:working-activity/status` 记录（`0.2.3-alpha.4+` 支持回退解析 `@deepseek-ai/dsh-session-store`），不会影响 resume；旧线降级为 legacy `activity/status` 事件，由类型注册垫片兜底。
 
 ## 兼容性
 
@@ -443,11 +443,13 @@ Web 端不再需要 `dsh-client-runtime` 补丁：`activity/status` 事件搬运
 |---|---|---|---|---|
 | `0.1.0-rc.6` | 兼容维护 | 不支持 | 不支持 | legacy 投影形状测试、类型注册夹具 |
 | `0.1.2-alpha.2` | 兼容维护 | 不支持 | 不支持 | `pnpm run test:alpha2` |
-| `0.1.7-rc.2` | 支持 | 支持 | 不适用 | `pnpm run test:rc2` |
-| `0.2.0-rc.2` | 支持 | 支持 | 支持（GUI 0.22.4 推荐内核） | 主测试套件、RC2 宿主夹具、client bundle 门禁、GUI 契约门禁 |
-| `0.2.1-rc.2` | 支持 | 支持 | 支持 | 主测试套件、RC2 宿主夹具、client bundle 门禁、GUI 契约门禁 |
+| `0.1.7-rc.2` | 支持 | 支持 | 不适用 | 兼容 peer 区间与 `0.1.7` 宿主审计基线 |
+| `0.2.0-rc.2` | 支持 | 支持 | 支持（GUI 0.22.4 推荐内核） | GUI 契约门禁与兼容 peer 区间 |
+| `0.2.1-rc.2` | 支持 | 支持 | 支持 | `pnpm run test:rc2`、宿主词表门禁 |
+| `0.2.2-rc.5` | 支持（`dsh-tui@0.20.2`） | 支持 | 支持 | 主测试套件、全部发布门禁、client bundle 与 GUI 契约门禁 |
+| `0.2.3-alpha.4+` | 前瞻兼容 | 前瞻兼容 | 前瞻兼容 | peer 覆盖 `^0.2.3-alpha.1`、`dsh-session-store` 回退与前瞻兼容门禁 |
 
-说明：TUI 支持取决于 `dsh-tui` 版本的 DSH 适配器；当前 `dsh-tui` 线以 `0.2.x` 为主目标并向下兼容到 `0.1.0-rc.6`。Web UI 需要 `0.1.7-rc.2`、`0.2.0-rc.2` 或 `0.2.1-rc.2` 客户端编队。GUI 复用 Web 入口，详见 `docs/gui-compatibility.md`。HUD 信号按日志能力出现：`request/context`、`todo/write`、`goal/change`、`plan/mode`、`team/*`、`subagent/catalog` 在 0.1.2-alpha.2 已有；`job/*` 与 `agent/inbox/spliced` 在 0.1.7+ 线出现（0.1.2-alpha.2 没有）。`总` 是任务级时间：用户回合进行中插话不会清零，回合结束且队列为空才结束任务（任务边界依赖 `agent/inbox/spliced`，0.1.7+；更早的宿主退回按回合计时）。
+说明：TUI 支持取决于 `dsh-tui` 版本的 DSH 适配器；当前 `dsh-tui` 线（如 `dsh-tui@0.20.2`）以 DSH `0.2.2-rc.5` 为主验证目标并向下兼容到 `0.1.0-rc.6`。Web UI 支持 `0.1.7-rc.2` 与 `0.2.x`（`0.2.0-rc.2` 至 `0.2.2-rc.5`，前瞻兼容 `0.2.3-alpha.4+`）客户端编队。GUI 复用 Web 入口，详见 `docs/gui-compatibility.md`。HUD 信号按日志能力出现：`request/context`、`todo/write`、`goal/change`、`plan/mode`、`team/*`、`subagent/catalog` 在 0.1.2-alpha.2 已有；`job/*` 与 `agent/inbox/spliced` 在 0.1.7+ 线出现（0.1.2-alpha.2 没有）。`总` 是任务级时间：用户回合进行中插话不会清零，回合结束且队列为空才结束任务（任务边界依赖 `agent/inbox/spliced`，0.1.7+；更早的宿主退回按回合计时）。
 
 ## 配置
 
@@ -455,12 +457,12 @@ Web 端不再需要 `dsh-client-runtime` 补丁：`activity/status` 事件搬运
 |---|---|---|---|
 | `phrases` | `boolean` | `true` | 俏皮文案池；`false` 渲染朴素标签 |
 | `publish` | `boolean` | `false` | 为日志重放消费者追加工作状态记录：`0.2.x` 上是 ignorable 的 `plugin:working-activity/status` 记录（不影响 resume），旧线降级为 legacy `activity/status` 事件；第一方界面读取投影，不需要它 |
-| `tickMs` | `number` | `500` | 状态渲染 tick（100–5000） |
+| `tickMs` | `number` | `500` | 状态渲染定时器开关（`0` 或 `100–5000`，步长 `50`）：设为 `0` 进入纯事件驱动模式（零定时器）；非零时在存在行接收方时按 `nextWakeAt` 精确唤醒 |
 | `publishIntervalMs` | `number` | `2000` | 稳定行最小发布间隔（500–30000） |
 | `detailLimit` | `number` | `40` | 细节最大展示长度（8–120） |
 | `customActions` | `object` | `{}` | 工具名 → 动作文案池 |
 | `narrate` | `boolean` | `true` | `⏵` 自述约定开关 |
-| `lang` | `'auto' \| 'zh' \| 'en'` | `'auto'` | 文案语言 |
+| `lang` | `'auto' \| 'zh' \| 'en'` | `'auto'` | 文案语言（`auto` 依次读取 `./lang` 覆盖、`DSH_TUI_LANG`、`~/.dsh-tui/lang.json`、系统 locale） |
 | `frames` | `string` | `'moon8'` | 帧预设名（供 UI 消费者读取） |
 | `mode` | `'lively' \| 'minimal'` | `'lively'` | 花哨 / 极简 |
 | `features` | `object` | `{}` | 单特性开关 |
@@ -479,20 +481,21 @@ Web 端不再需要 `dsh-client-runtime` 补丁：`activity/status` 事件搬运
 ```sh
 cd packages/activity/working-activity
 pnpm install --frozen-lockfile
-pnpm run build              # host tsc + client tsc，产物进 lib/types/
-pnpm run build:client       # 浏览器 bundle，产物 lib/client.js
-pnpm test                   # 单元 + Host 集成测试
-pnpm run verify:deps        # manifest 依赖门禁
-pnpm run verify:lockfiles   # lockfile 一致性门禁
+pnpm run build               # host tsc + client tsc，产物进 lib/types/
+pnpm run build:client        # 浏览器 bundle，产物 lib/client.js
+pnpm test                    # 单元 + Host 集成测试
+pnpm run verify:deps         # manifest 依赖与 12 项 optional peer 门禁
+pnpm run verify:lockfiles    # lockfile 一致性门禁
 pnpm run verify:host-vocabulary
+pnpm run verify:registration # split-tree 校验器注册门禁
 pnpm run verify:client-bundle
-pnpm run verify:gui         # 桌面 GUI 契约（GUI 检出不存在时跳过）
-pnpm run prepublishOnly     # 全部发布门禁
-pnpm run test:alpha2        # 0.1.2-alpha.2 兼容夹具
-pnpm run test:rc2           # 0.2.1-rc.2 兼容夹具
+pnpm run verify:gui          # 桌面 GUI 契约（GUI 检出不存在时跳过）
+pnpm run prepublishOnly      # 全部发布门禁
+pnpm run test:alpha2         # 0.1.2-alpha.2 兼容夹具
+pnpm run test:rc2            # 0.2.1-rc.2 兼容夹具
 ```
 
-主开发图钉在 DSH `0.2.1-rc.2`（Cordis 4.0.5）。兼容夹具各自携带独立锁文件与已发布宿主图，避免互斥 peer 集合混装。
+主开发图钉在 DSH `0.2.2-rc.5`（Cordis `4.1.0`、Schemastery `3.19.0`；冻结包 `@deepseek-ai/dsh-invariants@0.2.0-rc.2`），前瞻兼容 `0.2.3-alpha.4+`。兼容夹具各自携带独立锁文件与已发布宿主图，避免互斥 peer 集合混装。
 
 ## 已知限制
 

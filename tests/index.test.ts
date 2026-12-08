@@ -302,15 +302,21 @@ test("extractNarration handles line-start, consecutive ⏵, boundaries, dotted i
 	assert.deepEqual(__testing.extractNarrationState("⏵ 读取方案\n⏵   "), { hasMarker: true, status: null });
 	assert.deepEqual(__testing.extractNarrationState("⏵"), { hasMarker: true, status: null });
 
-	// Preserves dotted identifiers, paths, and versions
+	// Preserves dotted identifiers, paths, and versions (including dotted-numeric filenames)
 	assert.equal(__testing.extractNarration("⏵ 检查 foo.ts 和 v1.8.0 与 0.1.7-rc.2 配置"), "检查 foo.ts 和 v1.8.0 与 0.1.7-rc.2 配置");
 	assert.equal(__testing.extractNarration("⏵ 阅读 README.MD 和 agent.ctx"), "阅读 README.MD 和 agent.ctx");
+	assert.equal(__testing.extractNarration("⏵ Reading test.1.ts"), "Reading test.1.ts");
+	assert.equal(__testing.extractNarration("⏵ Reading test.12.ts and test.1.2.ts"), "Reading test.12.ts and test.1.2.ts");
+	assert.equal(__testing.extractNarration("⏵ Checking foo.ID and 0.2.3-alpha.4"), "Checking foo.ID and 0.2.3-alpha.4");
 
-	// Cuts cleanly at sentence/clause & markdown boundaries
+	// Cuts cleanly at sentence/clause & markdown boundaries (including .I will / .I$)
 	assert.equal(__testing.extractNarration("⏵ 检查完毕.**接下来开始修复**"), "检查完毕");
 	assert.equal(__testing.extractNarration("⏵ 检查配置.`package.json` 内容"), "检查配置");
 	assert.equal(__testing.extractNarration("⏵ 检查完毕.1. 先跑测试"), "检查完毕");
+	assert.equal(__testing.extractNarration("⏵ 检查完毕.12. 先跑测试"), "检查完毕");
 	assert.equal(__testing.extractNarration("⏵ Checking config.I'll read the file next"), "Checking config");
+	assert.equal(__testing.extractNarration("⏵ Checking parser.I will verify"), "Checking parser");
+	assert.equal(__testing.extractNarration("⏵ Checking parser.I"), "Checking parser");
 	assert.equal(__testing.extractNarration("⏵ Checking config.The suite is red"), "Checking config");
 
 	// CJK -> English no-punctuation prose leakage
@@ -956,4 +962,245 @@ test("fmtCost, fmtTokens, and fmtDuration format values accurately", () => {
 	assert.equal(__testing.fmtDuration(87.9), "87ms");
 	assert.equal(__testing.fmtDuration(1000), "1s");
 	assert.equal(__testing.fmtDuration(83_000), "1m23s");
+});
+
+// ─── 10. Review Regression Fixes (Task Reset, Localized Config Error, Unkeyed Usage Dedup) ──
+
+test("agent_settled with aborted:true while hasPendingMessages() is true resets task state cleanly", async () => {
+	const origNow = Date.now;
+	let fakeNow = 1_000_000;
+	Date.now = () => fakeNow;
+	try {
+		const harness = createPiHarness();
+		const state = createContext();
+		const ctx = state.ctx as any;
+
+		// Run 1: 2 tools, 5s elapsed, user queues a followUp, then aborts while hasPendingMessages() is still true
+		await harness.emit("before_agent_start", { messageType: "user", systemPrompt: "", systemPromptOptions: { sections: {} }, prompt: "run 1" }, ctx);
+		await harness.emit("agent_start", {}, ctx);
+		await harness.emit("tool_execution_start", { toolCallId: "ab-1", toolName: "read", args: { path: "a.ts" } }, ctx);
+		fakeNow += 2_000;
+		await harness.emit("tool_execution_end", { toolCallId: "ab-1", toolName: "read", isError: false, durationMs: 2_000 }, ctx);
+		await harness.emit("tool_execution_start", { toolCallId: "ab-2", toolName: "bash", args: { command: "npm test" } }, ctx);
+		fakeNow += 3_000;
+		await harness.emit("tool_execution_end", { toolCallId: "ab-2", toolName: "bash", isError: false, durationMs: 3_000 }, ctx);
+		await harness.emit("input", { text: "queued before abort", source: "interactive", streamingBehavior: "followUp" }, ctx);
+		state.setPending(true);
+		await harness.emit("agent_end", { messages: [{ role: "assistant", stopReason: "aborted" }] }, ctx);
+		await harness.emit("agent_settled", { aborted: true }, ctx);
+
+		// 30s later: Run 2 starts fresh with 1 tool and 1s duration
+		fakeNow += 30_000;
+		state.setPending(false);
+		const notifCountBefore = state.notifications.length;
+		await harness.emit("before_agent_start", { messageType: "user", systemPrompt: "", systemPromptOptions: { sections: {} }, prompt: "run 2" }, ctx);
+		await harness.emit("agent_start", {}, ctx);
+		await harness.emit("tool_execution_start", { toolCallId: "ab-3", toolName: "read", args: { path: "b.ts" } }, ctx);
+		const activeLine = stripAnsi(state.messages.at(-1) ?? "");
+		assert.equal(activeLine.includes("排队"), false, "aborted task must clear stale queuedInputs");
+		fakeNow += 1_000;
+		await harness.emit("tool_execution_end", { toolCallId: "ab-3", toolName: "read", isError: false, durationMs: 1_000 }, ctx);
+		await harness.emit("agent_end", { messages: [{ role: "assistant", stopReason: "stop" }] }, ctx);
+		await harness.emit("agent_settled", { aborted: false }, ctx);
+		await new Promise((r) => setTimeout(r, 90));
+
+		const completion = stripAnsi([...state.statuses].reverse().find((s) => s.key === "working-activity-done" && s.value)?.value ?? "");
+		assert.match(completion, /1 工具/, "Run 2 must not inherit Run 1's aborted tool count");
+		assert.equal(completion.includes("想"), false, "Run 2 elapsed is 1s (<3s), must not inherit Run 1's aborted timer");
+		assert.equal(state.notifications.length, notifCountBefore, "Run 2 (1s) must not emit >=3s total-elapsed notification");
+
+		await harness.emit("session_shutdown", {}, ctx);
+	} finally {
+		Date.now = origNow;
+	}
+});
+
+test("idle followUp/steer and direct agent_start after completed task start fresh without stale timer or tool totals", async () => {
+	const origNow = Date.now;
+	let fakeNow = 2_000_000;
+	Date.now = () => fakeNow;
+	try {
+		const harness = createPiHarness();
+		const state = createContext();
+		const ctx = state.ctx as any;
+
+		// Run 1: completes normally after 4s and 2 tools
+		await harness.emit("before_agent_start", { messageType: "user", systemPrompt: "", systemPromptOptions: { sections: {} }, prompt: "task 1" }, ctx);
+		await harness.emit("agent_start", {}, ctx);
+		await harness.emit("tool_execution_start", { toolCallId: "c1", toolName: "read", args: { path: "a.ts" } }, ctx);
+		fakeNow += 2_000;
+		await harness.emit("tool_execution_end", { toolCallId: "c1", toolName: "read", isError: false, durationMs: 2_000 }, ctx);
+		await harness.emit("tool_execution_start", { toolCallId: "c2", toolName: "edit", args: { path: "a.ts" } }, ctx);
+		fakeNow += 2_000;
+		await harness.emit("tool_execution_end", { toolCallId: "c2", toolName: "edit", isError: false, durationMs: 2_000 }, ctx);
+		await harness.emit("agent_end", { messages: [{ role: "assistant", stopReason: "stop" }] }, ctx);
+		await harness.emit("agent_settled", { aborted: false }, ctx);
+
+		// 60s idle gap, then idle followUp + steer inputs, then direct agent_start WITHOUT before_agent_start
+		fakeNow += 60_000;
+		const notifCountBefore = state.notifications.length;
+		await harness.emit("input", { text: "new idle followUp", source: "interactive", streamingBehavior: "followUp" }, ctx);
+		await harness.emit("input", { text: "new idle steer", source: "interactive", streamingBehavior: "steer" }, ctx);
+		await harness.emit("agent_start", {}, ctx);
+		await harness.emit("message_update", {
+			message: { role: "assistant" },
+			assistantMessageEvent: { type: "thinking_delta", delta: "fresh thought" },
+		}, ctx);
+		const thinkingLine = stripAnsi(state.messages.at(-1) ?? "");
+		assert.equal(thinkingLine.includes("排队"), false, "idle followUp/steer must not leave ghost queued badge");
+		assert.equal(thinkingLine.includes("1m"), false, "direct agent_start must not reuse previous completed task's agentStartMs");
+
+		await harness.emit("tool_execution_start", { toolCallId: "c3", toolName: "read", args: { path: "b.ts" } }, ctx);
+		fakeNow += 1_000;
+		await harness.emit("tool_execution_end", { toolCallId: "c3", toolName: "read", isError: false, durationMs: 1_000 }, ctx);
+		await harness.emit("agent_end", { messages: [{ role: "assistant", stopReason: "stop" }] }, ctx);
+		await harness.emit("agent_settled", { aborted: false }, ctx);
+		await new Promise((r) => setTimeout(r, 90));
+
+		const completion = stripAnsi([...state.statuses].reverse().find((s) => s.key === "working-activity-done" && s.value)?.value ?? "");
+		assert.match(completion, /1 工具/, "Run 2 via direct agent_start must count only its own 1 tool");
+		assert.equal(completion.includes("想"), false, "Run 2 elapsed is 1s (<3s), must not carry over Run 1's timing");
+		assert.equal(state.notifications.length, notifCountBefore, "Run 2 (1s) must not emit >=3s total-elapsed notification");
+
+		await harness.emit("session_shutdown", {}, ctx);
+	} finally {
+		Date.now = origNow;
+	}
+});
+
+test("parseConfigObject localizes root-object error in zh and en (direct, env auto-detect, and config import)", async () => {
+	assert.equal(__testing.parseConfigObject([], "en").error, "Config root must be a JSON object");
+	assert.equal(__testing.parseConfigObject(null, "zh").error, "配置根节点必须是 JSON 对象");
+
+	const prevPiLang = process.env.PI_LANG;
+	try {
+		process.env.PI_LANG = "en";
+		assert.equal(__testing.parseConfigObject("not-an-object").error, "Config root must be a JSON object");
+		process.env.PI_LANG = "zh";
+		assert.equal(__testing.parseConfigObject("not-an-object").error, "配置根节点必须是 JSON 对象");
+	} finally {
+		if (prevPiLang === undefined) delete process.env.PI_LANG;
+		else process.env.PI_LANG = prevPiLang;
+	}
+
+	// End-to-end: /activity config import under English language surfaces localized error
+	const workDir = path.join(TEST_ROOT, "localized-import");
+	fs.mkdirSync(workDir, { recursive: true });
+	fs.writeFileSync(path.join(workDir, "bad-root.json"), "[1, 2, 3]\n", "utf8");
+
+	const harness = createPiHarness();
+	const state = createContext({ cwd: workDir });
+	const ctx = state.ctx as any;
+	await harness.command("activity", "lang en", ctx);
+	await harness.command("activity", "config import bad-root.json", ctx);
+	assert.equal(state.notifications.at(-1)?.text, "Import failed: Config root must be a JSON object");
+
+	await harness.emit("session_shutdown", {}, ctx);
+});
+
+test("reconcileSessionUsage avoids double-counting when message_end lacks timestamp or session_compact/tool_result/usage lack id", async () => {
+	const entries: unknown[] = [];
+	const harness = createPiHarness();
+	const state = createContext({ entries: () => entries });
+	const ctx = state.ctx as any;
+
+	await harness.emit("before_agent_start", { messageType: "user", systemPrompt: "", systemPromptOptions: { sections: {} }, prompt: "unkeyed usage" }, ctx);
+	await harness.emit("agent_start", {}, ctx);
+
+	// 1) Assistant message_end WITHOUT timestamp (dispatched twice for same ref + persisted in entries without id/timestamp)
+	const unkeyedAssistant = {
+		role: "assistant",
+		usage: { input: 4000, output: 1000, cacheRead: 0, cacheWrite: 0, cost: { total: 0.02 } },
+	};
+	await harness.emit("message_end", { message: unkeyedAssistant }, ctx);
+	await harness.emit("message_end", { message: unkeyedAssistant }, ctx);
+	entries.push({
+		type: "message",
+		message: {
+			role: "assistant",
+			usage: { input: 4000, output: 1000, cacheRead: 0, cacheWrite: 0, cost: { total: 0.02 } },
+		},
+	});
+
+	// 2) session_compact WITHOUT id + persisted compaction entry WITHOUT id
+	const unkeyedCompact = {
+		tokensBefore: 30000,
+		usage: { input: 1500, output: 500, cacheRead: 0, cacheWrite: 0, cost: { total: 0.01 } },
+	};
+	await harness.emit("session_compact", {
+		type: "session_compact",
+		compactionEntry: unkeyedCompact,
+		reason: "manual",
+		willRetry: false,
+		fromExtension: false,
+	}, ctx);
+	entries.push({
+		type: "compaction",
+		tokensBefore: 30000,
+		usage: { input: 1500, output: 500, cacheRead: 0, cacheWrite: 0, cost: { total: 0.01 } },
+	});
+
+	// 3) tool_result WITHOUT toolCallId + persisted toolResult WITHOUT toolCallId/id
+	await harness.emit("tool_result", {
+		toolName: "codemode",
+		isError: false,
+		usage: { input: 800, output: 200, cacheRead: 0, cacheWrite: 0, cost: { total: 0.005 } },
+	}, ctx);
+	entries.push({
+		type: "message",
+		message: {
+			role: "toolResult",
+			usage: { input: 800, output: 200, cacheRead: 0, cacheWrite: 0, cost: { total: 0.005 } },
+		},
+	});
+
+	// 4) usage entry in session log WITHOUT id
+	entries.push({
+		type: "usage",
+		usage: { input: 1700, output: 300, cacheRead: 0, cacheWrite: 0, cost: { total: 0.015 } },
+	});
+
+	// Reconcile at agent_settled + repeated /activity stats calls must stay idempotent!
+	// Expected totals: output = 1000+500+200+300 = 2.0k; total tok = 5k+2k+1k+2k = 10.0k; cost = 0.02+0.01+0.005+0.015 = $0.050
+	await harness.emit("agent_end", { messages: [{ role: "assistant", stopReason: "stop" }] }, ctx);
+	await harness.emit("agent_settled", { aborted: false }, ctx);
+	await new Promise((r) => setTimeout(r, 90));
+
+	const settled = stripAnsi([...state.statuses].reverse().find((s) => s.key === "working-activity-done" && s.value)?.value ?? "");
+	assert.match(settled, /2\.0k tok/, "outputTokens must not double-count unkeyed live + reconciled entries");
+
+	await harness.command("activity", "stats", ctx);
+	const stats1 = state.notifications.at(-1)?.text ?? "";
+	assert.match(stats1, /\$0\.050/);
+	assert.match(stats1, /10\.0k tok/);
+
+	// Running /activity stats a second time must NOT re-count any unkeyed session entries
+	await harness.command("activity", "stats", ctx);
+	const stats2 = state.notifications.at(-1)?.text ?? "";
+	assert.equal(stats2, stats1, "repeated reconcileSessionUsage calls must be idempotent for unkeyed entries");
+
+	// Second distinct turn with an unkeyed assistant message having IDENTICAL usage IS counted once more
+	await harness.emit("before_agent_start", { messageType: "user", systemPrompt: "", systemPromptOptions: { sections: {} }, prompt: "turn 2" }, ctx);
+	await harness.emit("agent_start", {}, ctx);
+	await harness.emit("message_end", {
+		message: {
+			role: "assistant",
+			usage: { input: 4000, output: 1000, cacheRead: 0, cacheWrite: 0, cost: { total: 0.02 } },
+		},
+	}, ctx);
+	entries.push({
+		type: "message",
+		message: {
+			role: "assistant",
+			usage: { input: 4000, output: 1000, cacheRead: 0, cacheWrite: 0, cost: { total: 0.02 } },
+		},
+	});
+	await harness.emit("agent_end", { messages: [{ role: "assistant", stopReason: "stop" }] }, ctx);
+	await harness.emit("agent_settled", { aborted: false }, ctx);
+	await harness.command("activity", "stats", ctx);
+	const stats3 = state.notifications.at(-1)?.text ?? "";
+	assert.match(stats3, /\$0\.070/, "second distinct unkeyed assistant message with identical usage must be counted once");
+	assert.match(stats3, /15\.0k tok/);
+
+	await harness.emit("session_shutdown", {}, ctx);
 });

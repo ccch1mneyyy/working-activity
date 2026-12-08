@@ -445,9 +445,16 @@ function unknownRawKeys(raw: Record<string, unknown>): Record<string, unknown> {
 }
 
 /** 把任意 JSON 对象解析为合法 Config（未知键保留在 raw，供写回） */
-function parseConfigObject(parsed: unknown): { cfg: Config; raw: Record<string, unknown>; error?: string } {
+function parseConfigObject(
+	parsed: unknown,
+	lang: Lang = resolveLang("auto"),
+): { cfg: Config; raw: Record<string, unknown>; error?: string } {
 	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-		return { cfg: { frames: DEFAULT_PRESET, narrate: true }, raw: {}, error: "配置根节点必须是 JSON 对象" };
+		return {
+			cfg: { frames: DEFAULT_PRESET, narrate: true },
+			raw: {},
+			error: lang === "en" ? "Config root must be a JSON object" : "配置根节点必须是 JSON 对象",
+		};
 	}
 	const raw = parsed as Record<string, unknown>;
 	const cfg: Config = { frames: DEFAULT_PRESET, narrate: true };
@@ -496,13 +503,13 @@ function parseConfigObject(parsed: unknown): { cfg: Config; raw: Record<string, 
 	return { cfg: normalizeThresholds(cfg), raw };
 }
 
-function readConfig(): ConfigReadResult {
+function readConfig(lang: Lang = resolveLang("auto")): ConfigReadResult {
 	if (!fs.existsSync(configPath())) {
 		return { cfg: { frames: DEFAULT_PRESET, narrate: true }, raw: {} };
 	}
 	try {
 		const parsed = JSON.parse(fs.readFileSync(configPath(), "utf8")) as unknown;
-		const result = parseConfigObject(parsed);
+		const result = parseConfigObject(parsed, lang);
 		if (result.error) {
 			return { cfg: { frames: DEFAULT_PRESET, narrate: true }, raw: {}, error: result.error };
 		}
@@ -843,9 +850,9 @@ const RARE_PHRASE_TICKS = 45;
 
 // ─── 模型自述解析（Issue #12 完整修复）& Markdown 渲染变换 ─────────
 
-/** 句子/子句截断边界（保留 foo.ts、v1.8.0、0.1.7-rc.2、README.MD 等点号标识） */
+/** 句子/子句截断边界（保留 foo.ts、test.1.ts、v1.8.0、0.1.7-rc.2、README.MD 等点号标识） */
 const SENTENCE_BOUNDARY_RE =
-	/[。．!?！？;；]|(?<!\d)(?<!(?:rc|RC|alpha|beta|pre|dev|rev|v|V))\.(?=\d)|\.(?=\s|$|[A-Z][a-z]|I['’]|\*\*|__|`|[\u3400-\u9fff])/;
+	/[。．!?！？;；]|(?<![\d.])(?<!\b(?:rc|RC|alpha|beta|pre|dev|rev|next|canary|v|V))\.(?=\d+(?!\d|\.(?:\d+\.)*[a-z]))|\.(?=\s|$|[A-Z][a-z]|I(?=['’]|\s|$)|\*\*|__|`|[\u3400-\u9fff])/;
 
 /** 中→英无标点正文泄漏截断（保留 GitHub/TypeScript/Next.js 等技术词） */
 const CJK_TO_EN_PROSE_RE =
@@ -1670,6 +1677,32 @@ export default function (pi: ExtensionAPI) {
 	const seenToolResultIds = new Set<string>();
 	const seenCompactionIds = new Set<string>();
 	const seenUsageEntryIds = new Set<string>();
+	const unkeyedLiveUsage = new Map<string, number>();
+	let seenLiveObjects = new WeakSet<object>();
+
+	function usageSignature(usage: UsageLike): string {
+		const cost = typeof usage.cost?.total === "number" && Number.isFinite(usage.cost.total) ? usage.cost.total : 0;
+		const input = typeof usage.input === "number" && Number.isFinite(usage.input) ? usage.input : 0;
+		const output = typeof usage.output === "number" && Number.isFinite(usage.output) ? usage.output : 0;
+		const cacheRead = typeof usage.cacheRead === "number" && Number.isFinite(usage.cacheRead) ? usage.cacheRead : 0;
+		const cacheWrite = typeof usage.cacheWrite === "number" && Number.isFinite(usage.cacheWrite) ? usage.cacheWrite : 0;
+		const reasoning = typeof usage.reasoning === "number" && Number.isFinite(usage.reasoning) ? usage.reasoning : 0;
+		return `${input}|${output}|${cacheRead}|${cacheWrite}|${reasoning}|${cost}`;
+	}
+
+	function recordUnkeyedLiveUsage(kind: "assistant" | "compaction" | "toolResult", sig: string): void {
+		const key = `${kind}:${sig}`;
+		unkeyedLiveUsage.set(key, (unkeyedLiveUsage.get(key) ?? 0) + 1);
+	}
+
+	function consumeUnkeyedLiveUsage(kind: "assistant" | "compaction" | "toolResult", sig: string): boolean {
+		const key = `${kind}:${sig}`;
+		const count = unkeyedLiveUsage.get(key) ?? 0;
+		if (count <= 0) return false;
+		if (count === 1) unkeyedLiveUsage.delete(key);
+		else unkeyedLiveUsage.set(key, count - 1);
+		return true;
+	}
 
 	const UNSET_WORKING = Symbol("unset-working");
 	let lastEmittedWorking: string | undefined | symbol = UNSET_WORKING;
@@ -1705,37 +1738,49 @@ export default function (pi: ExtensionAPI) {
 	function reconcileSessionUsage(ctx: ExtensionContext, addToTurn: boolean): void {
 		const entries = ctx.sessionManager?.getEntries?.();
 		if (!Array.isArray(entries)) return;
-		for (const rawEntry of entries) {
+		for (let idx = 0; idx < entries.length; idx++) {
+			const rawEntry = entries[idx];
 			if (!rawEntry || typeof rawEntry !== "object") continue;
 			const entry = rawEntry as unknown as Record<string, unknown>;
 			const id = typeof entry.id === "string" ? entry.id : "";
 			if (entry.type === "usage") {
-				if (id && seenUsageEntryIds.has(id)) continue;
-				if (id) seenUsageEntryIds.add(id);
 				if (entry.usage && typeof entry.usage === "object") {
+					const sig = usageSignature(entry.usage as UsageLike);
+					const usageKey = id || `usage@#${idx}:${sig}`;
+					if (seenUsageEntryIds.has(usageKey)) continue;
+					seenUsageEntryIds.add(usageKey);
 					addUsageTotals(entry.usage as UsageLike, addToTurn);
 				}
 			} else if (entry.type === "compaction") {
-				if (id && seenCompactionIds.has(id)) continue;
-				if (id) seenCompactionIds.add(id);
 				if (entry.usage && typeof entry.usage === "object") {
+					const sig = usageSignature(entry.usage as UsageLike);
+					const compKey = id || `compaction@#${idx}:${sig}`;
+					if (seenCompactionIds.has(compKey)) continue;
+					seenCompactionIds.add(compKey);
+					if (consumeUnkeyedLiveUsage("compaction", sig)) continue;
 					addUsageTotals(entry.usage as UsageLike, addToTurn);
 				}
 			} else if (entry.type === "message" && entry.message && typeof entry.message === "object") {
 				const msg = entry.message as Record<string, unknown>;
 				if (msg.role === "assistant" && msg.usage && typeof msg.usage === "object") {
+					const sig = usageSignature(msg.usage as UsageLike);
 					if (typeof msg.timestamp === "number") {
 						if (seenMessageTs.has(msg.timestamp)) continue;
 						seenMessageTs.add(msg.timestamp);
-					} else if (id) {
-						if (seenUsageEntryIds.has(`msg:${id}`)) continue;
-						seenUsageEntryIds.add(`msg:${id}`);
+					} else {
+						const msgKey = id ? `msg:${id}` : `msg@#${idx}:${sig}`;
+						if (seenUsageEntryIds.has(msgKey)) continue;
+						seenUsageEntryIds.add(msgKey);
 					}
+					if (consumeUnkeyedLiveUsage("assistant", sig)) continue;
 					addUsageTotals(msg.usage as UsageLike, addToTurn);
 				} else if (msg.role === "toolResult" && msg.usage && typeof msg.usage === "object") {
-					const callId = typeof msg.toolCallId === "string" ? msg.toolCallId : id;
-					if (callId && seenToolResultIds.has(callId)) continue;
-					if (callId) seenToolResultIds.add(callId);
+					const sig = usageSignature(msg.usage as UsageLike);
+					const rawCallId = typeof msg.toolCallId === "string" ? msg.toolCallId : "";
+					const callKey = rawCallId || (id ? `tr:${id}` : `tr@#${idx}:${sig}`);
+					if (seenToolResultIds.has(callKey)) continue;
+					seenToolResultIds.add(callKey);
+					if (consumeUnkeyedLiveUsage("toolResult", sig)) continue;
 					addUsageTotals(msg.usage as UsageLike, addToTurn);
 				}
 			}
@@ -2179,8 +2224,8 @@ export default function (pi: ExtensionAPI) {
 		}
 	};
 
-	const resetRequestState = (ctx: ExtensionContext) => {
-		const now = Date.now();
+	const resetRequestState = (ctx: ExtensionContext, now: number = Date.now()) => {
+		const startingNewTask = !taskActive || agentStartMs === 0;
 		active.clear();
 		nestedActive.clear();
 		doneQueue.length = 0;
@@ -2215,13 +2260,14 @@ export default function (pi: ExtensionAPI) {
 		firstToolStartedAt = 0;
 		toolOpeningText = null;
 		uiPromptPausedTotalMs = 0;
-		if (!taskActive) {
+		if (startingNewTask) {
 			taskActive = true;
 			taskStartedAt = now;
 			taskPausedMs = 0;
 			taskToolCount = 0;
 			taskThinkingMs = 0;
 			taskToolMs = 0;
+			queuedInputs = 0;
 		} else if (queuedInputs > 0) {
 			queuedInputs = Math.max(0, queuedInputs - 1);
 		}
@@ -2296,6 +2342,8 @@ export default function (pi: ExtensionAPI) {
 		seenToolResultIds.clear();
 		seenCompactionIds.clear();
 		seenUsageEntryIds.clear();
+		unkeyedLiveUsage.clear();
+		seenLiveObjects = new WeakSet<object>();
 		thinkingMs = 0;
 		toolMs = 0;
 		lastClockMs = 0;
@@ -2356,7 +2404,7 @@ export default function (pi: ExtensionAPI) {
 		}
 		stopTick();
 		{
-			const loaded = readConfig();
+			const loaded = readConfig(activeLang());
 			config = loaded.cfg;
 			rawConfig = loaded.raw;
 			configReadError = loaded.error ?? null;
@@ -2382,6 +2430,7 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("input", async (event, ctx) => {
 		if (event.streamingBehavior === "steer" || event.streamingBehavior === "followUp") {
+			if (!busy && !taskActive) return;
 			queuedInputs++;
 			if (!taskActive && agentStartMs > 0) {
 				taskActive = true;
@@ -2414,6 +2463,9 @@ export default function (pi: ExtensionAPI) {
 	pi.on("agent_start", async (_e, ctx) => {
 		const now = Date.now();
 		dbg("agent_start", { narrate: config.narrate });
+		if (!taskActive || agentStartMs === 0) {
+			resetRequestState(ctx, now);
+		}
 		active.clear();
 		nestedActive.clear();
 		doneQueue.length = 0;
@@ -2421,12 +2473,6 @@ export default function (pi: ExtensionAPI) {
 		lastSticky = null;
 		busy = true;
 		lastClockMs = now;
-		if (agentStartMs === 0) agentStartMs = now;
-		if (!taskActive) {
-			taskActive = true;
-			taskStartedAt = agentStartMs;
-			taskPausedMs = 0;
-		}
 		firstTokenSeen = false;
 		narratedStatus = null;
 		narratedAtMs = 0;
@@ -2694,9 +2740,14 @@ export default function (pi: ExtensionAPI) {
 	pi.on("tool_result", async (event, _ctx) => {
 		const usage = event.usage;
 		if (!usage) return;
-		const key = event.toolCallId || `tool_${Date.now()}_${Math.random()}`;
-		if (seenToolResultIds.has(key)) return;
-		seenToolResultIds.add(key);
+		if (event.toolCallId) {
+			if (seenToolResultIds.has(event.toolCallId)) return;
+			seenToolResultIds.add(event.toolCallId);
+		} else {
+			if (seenLiveObjects.has(event as object)) return;
+			seenLiveObjects.add(event as object);
+			recordUnkeyedLiveUsage("toolResult", usageSignature(usage as UsageLike));
+		}
 		addUsageTotals(usage as UsageLike, true);
 	});
 
@@ -2760,6 +2811,10 @@ export default function (pi: ExtensionAPI) {
 		if (typeof msg.timestamp === "number") {
 			if (seenMessageTs.has(msg.timestamp)) return;
 			seenMessageTs.add(msg.timestamp);
+		} else {
+			if (seenLiveObjects.has(msg)) return;
+			seenLiveObjects.add(msg);
+			recordUnkeyedLiveUsage("assistant", usageSignature(usage));
 		}
 		// outputTokens 在 timestamp 去重之后累加，防止重复计数
 		addUsageTotals(usage, true);
@@ -2861,8 +2916,14 @@ export default function (pi: ExtensionAPI) {
 		const toolSec = Math.round(finalToolMs / 1000);
 
 		const hasMorePending = ctx.hasPendingMessages?.() === true;
-		if (!hasMorePending) {
+		if (aborted || !hasMorePending) {
 			taskActive = false;
+			agentStartMs = 0;
+			taskStartedAt = 0;
+			taskPausedMs = 0;
+			taskToolCount = 0;
+			taskThinkingMs = 0;
+			taskToolMs = 0;
 			queuedInputs = 0;
 		}
 
@@ -2967,8 +3028,14 @@ export default function (pi: ExtensionAPI) {
 
 		if (usage) {
 			const cid = typeof entry?.id === "string" ? entry.id : "";
-			if (!cid || !seenCompactionIds.has(cid)) {
-				if (cid) seenCompactionIds.add(cid);
+			if (cid) {
+				if (!seenCompactionIds.has(cid)) {
+					seenCompactionIds.add(cid);
+					addUsageTotals(usage, true);
+				}
+			} else if (!entry || !seenLiveObjects.has(entry)) {
+				if (entry) seenLiveObjects.add(entry);
+				recordUnkeyedLiveUsage("compaction", usageSignature(usage));
 				addUsageTotals(usage, true);
 			}
 		}
@@ -3017,6 +3084,12 @@ export default function (pi: ExtensionAPI) {
 		uiPromptKind = null;
 		uiPromptPausedAt = 0;
 		taskActive = false;
+		agentStartMs = 0;
+		taskStartedAt = 0;
+		taskPausedMs = 0;
+		taskToolCount = 0;
+		taskThinkingMs = 0;
+		taskToolMs = 0;
 		queuedInputs = 0;
 		stopTick();
 		waitingPhrase = null;
@@ -3224,7 +3297,7 @@ export default function (pi: ExtensionAPI) {
 		const warn = (text: string) => { hasWarning = true; lines.push(`⚠ ${text}`); };
 		const fail = (text: string) => { hasFailure = true; lines.push(`✗ ${text}`); };
 
-		const loaded = readConfig();
+		const loaded = readConfig(activeLang());
 		if (loaded.error) fail(tr(`配置解析失败：${loaded.error}`, `Config parse failed: ${loaded.error}`));
 		else ok(tr(`配置可解析：${configPath()}`, `Config parsed: ${configPath()}`));
 
@@ -3744,7 +3817,7 @@ export default function (pi: ExtensionAPI) {
 					try {
 						const resolvedFile = path.resolve(baseCwd, rawFile);
 						const text = fs.readFileSync(resolvedFile, "utf8");
-						const result = parseConfigObject(JSON.parse(text) as unknown);
+						const result = parseConfigObject(JSON.parse(text) as unknown, activeLang());
 						if (result.error) {
 							ctx.ui.notify(tr(`导入失败：${result.error}`, `Import failed: ${result.error}`), "error");
 							return;
