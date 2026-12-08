@@ -16,7 +16,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import * as WorkingActivity from '../src/index'
-import { defineContentToolFixture } from '@deepseek-ai/dsh-tools'
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import { MockAdapter, textResponse, toolCallResponse } from './mock-adapter'
 import { setLangOverride } from '../src/lang.ts'
 
@@ -67,18 +67,26 @@ async function harness(adapter: MockAdapter): Promise<Context> {
   // machine may otherwise resolve en from the env/file/locale chain).
   await ctx.plugin(WorkingActivity, { publish: true, lang: 'zh' })
   // A real tool for the scripted tool call (bash is not composed here).
-  ctx.tools.register(defineContentToolFixture({
+  ctx.tools.register(defineTool({
     name: 'mock_ls',
     description: 'List files (mock)',
     parameters: { path: { type: 'string' } },
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: value }],
+    },
     async execute() {
-      return [{ type: 'text', text: 'file-a.txt' }]
+      return 'file-a.txt'
     },
   }))
-  ctx.tools.register(defineContentToolFixture({
+  ctx.tools.register(defineTool({
     name: 'mock_fail',
     description: 'Always fails (mock)',
     parameters: {},
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: value }],
+    },
     async execute() {
       throw new Error('mock failure')
     },

@@ -25,7 +25,7 @@ import { Context } from '@deepseek-ai/cordis'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { defineContentToolFixture } from '@deepseek-ai/dsh-tools'
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import * as WorkingActivity from '../src/index'
 import { createActivityProjection } from '../src/projection'
@@ -61,12 +61,16 @@ describe('projection definition corridors', () => {
       await mountAgentLoopTestDependencies(ctx)
       await ctx.plugin(AgentLoop, { agents: [] })
       await ctx.plugin(WorkingActivity, { publish: false, lang: 'zh' })
-      ctx.tools.register(defineContentToolFixture({
+      ctx.tools.register(defineTool({
         name: 'probe_echo',
         description: 'Echo (probe)',
         parameters: { path: { type: 'string' } },
+        output: {
+          schema: { type: 'string' },
+          render: (_args, value) => [{ type: 'text', text: value }],
+        },
         async execute() {
-          return [{ type: 'text', text: 'ok' }]
+          return 'ok'
         },
       }))
 
