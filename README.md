@@ -1,515 +1,405 @@
-# working-activity
+<p align="center">
+  <b>简体中文</b> · <a href="README.en.md">English</a>
+</p>
 
-面向编码 agent 的实时工作状态行。同一套设计维护两个平台适配，分别以独立 npm 包发布：
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-zh-dark.webp">
+    <img src="docs/assets/hero-zh-light.webp" alt="working-activity：面向编码 agent 的实时工作状态行" width="100%">
+  </picture>
+</p>
 
-| 平台 | npm 包 | 源码 | 安装 |
-|---|---|---|---|
-| pi CLI | `pi-working-activity` | [`extensions/index.ts`](extensions/index.ts) | `pi install npm:pi-working-activity` |
-| DeepSeek Harness（DSH） | `dsh-working-activity` | [`packages/activity/working-activity/`](packages/activity/working-activity/) | `dsh plugin --profile <profile> add dsh-working-activity` |
+<p align="center">
+  面向编码 agent 的实时工作状态行：同一套设计维护两个独立发布的 npm 包——<a href="#install">pi CLI 扩展</a>（<code>pi-working-activity</code>）与 <a href="packages/activity/working-activity/README.zh.md">DeepSeek Harness 插件</a>（<code>dsh-working-activity</code>，覆盖 TUI、Web UI 与桌面 GUI；<a href="docs/dsh-working-activity.md">完整文档</a> · <a href="docs/gui-compatibility.md">桌面端兼容</a>）。
+</p>
 
-作者：chimney（[@ccch1mneyyy](https://github.com/ccch1mneyyy)）。社区项目，非 DeepSeek 官方项目。
+<p align="center">
+  <a href="https://www.npmjs.com/package/pi-working-activity"><img alt="pi-working-activity" src="https://img.shields.io/npm/v/pi-working-activity?style=flat-square&label=pi-working-activity&color=4B67B4&labelColor=2B3245"></a>
+  <a href="https://www.npmjs.com/package/dsh-working-activity"><img alt="dsh-working-activity" src="https://img.shields.io/npm/v/dsh-working-activity?style=flat-square&label=dsh-working-activity&color=4B67B4&labelColor=2B3245"></a>
+  <a href="https://github.com/ccch1mneyyy/working-activity/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/ccch1mneyyy/working-activity/ci.yml?style=flat-square&label=CI&color=4B67B4&labelColor=2B3245"></a>
+  <a href="LICENSE"><img alt="许可证 MIT / BSD-3-Clause" src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-MIT%20%2F%20BSD--3--Clause-4B67B4?style=flat-square&labelColor=2B3245"></a>
+  <a href="https://github.com/ccch1mneyyy/working-activity/stargazers"><img alt="GitHub Star 数" src="https://img.shields.io/github/stars/ccch1mneyyy/working-activity?style=flat-square&logo=github&label=Star&color=4B67B4&labelColor=2B3245"></a>
+</p>
 
-两个版本共享同一套状态行理念——实时工具活动、耗时、模型自述与收尾统计——但运行时、配置与安装方式各自独立。pi 版是无构建的 pi 扩展；DSH 版是 cordis 宿主插件，另带一个可选的 Web 客户端条目，覆盖 TUI、Web UI 与桌面 GUI 三个界面。
+<br>
 
-## 目录结构
+<a id="install"></a>
+<h3 align="center">快速安装</h3>
 
-```
-extensions/                              pi 版扩展（唯一源码，无构建）
-tests/                                   pi 版测试
-package.json                             pi 版包（发布 pi-working-activity）
-packages/activity/working-activity/      DSH 版插件（发布 dsh-working-activity）
-packages/activity/working-activity-alpha2-compat/
-                                         隔离的 DSH 0.1.2-alpha.2 兼容夹具
-packages/activity/working-activity-rc2-compat/
-                                         隔离的 DSH 0.2.1-rc.2 兼容夹具（peer 覆盖 0.2.0-rc.2）
-patches/webui-working-activity.patch      历史 Web runtime 补丁（保留仅作历史参考，当前构建不使用）
-docs/dsh-working-activity.md             DSH 版完整文档
-docs/host-shape-audit-0.1.7-rc.2.md      DSH 0.1.7-rc.2 宿主形状审计（历史基线，含 0.2.x 附注）
-docs/gui-compatibility.md               桌面 GUI 兼容性核查
-```
+<p align="center">两个平台运行时与配置各自独立，按你用的工具装对应那一个就行。</p>
 
-## 快速开始
+| 平台 | npm 包 | 安装命令 | 源码 |
+| --- | --- | --- | --- |
+| **pi CLI** | `pi-working-activity` (`v1.10.0`) | `pi install npm:pi-working-activity` | [`extensions/index.ts`](extensions/index.ts) |
+| **DeepSeek Harness (DSH)** | `dsh-working-activity` (`v0.7.0`) | `dsh plugin --profile <profile> add dsh-working-activity` | [`packages/activity/working-activity/`](packages/activity/working-activity/) |
 
-pi：
+<p align="center">
+  <sub>DSH 版是自挂载 bundle，装进 profile 后直接覆盖 TUI、Web UI 与桌面 GUI，无需手动挂载或 runtime 补丁。</sub><br>
+  <sub>使用 <code>dsh-tui</code> 时它已自动附带本包，直接安装 <code>@deepseek-harness-tui/dsh-tui</code> 即可，不要向同一个 profile 重复 add。</sub>
+</p>
 
-```sh
-pi install npm:pi-working-activity
-```
+<br>
 
-DSH：
+<h3 align="center">一套状态行，贯穿终端、网页与桌面</h3>
 
-```sh
-dsh plugin --profile <profile> add dsh-working-activity
-```
+<p align="center">模型正在翻哪个文件、跑哪条命令、已经耗了多久，一行看明白。DSH 侧一次折叠驱动 TUI、Web UI 与桌面端，不额外往会话日志里塞消息。</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/f-surfaces-zh-dark.webp">
+    <img src="docs/assets/f-surfaces-zh-light.webp" width="100%" alt="终端、Web UI 与桌面 GUI 上的实时工作状态行">
+  </picture>
+</p>
 
-DSH 包是自挂载 bundle，安装后无需手动挂载。TUI、Web UI 与 GUI 读取 `workingActivity` 会话投影；Web 端不再需要 runtime 补丁。
-
----
-
-# pi 版
-
-pi 版是 `pi-working-activity` 扩展的源码，直接由 pi 加载 TypeScript，无构建步骤。配置写入 `~/.pi/agent/working-activity.json`，首次运行自动生成。
-
-## 功能
-
-### 实时工具活动
-
-监听 `tool_execution_start` / `tool_execution_end`，Working 行显示当前真正在跑的工具：
-
-```
-翻翻 src/index.ts
-改改 package.json
-跑命令 npm run build
-搜搜 NARRATE_MIN_MS
-```
-
-### 工具进度
-
-监听 `tool_execution_update`，优先读取工具返回的百分比、阶段和状态；对 bash 等流式输出，识别常见的下载、构建、测试与部署进度：
-
-```
-拉取模型权重 · 42% · 8s
-跑命令 npm test · Testing integration · 12s
-部署一下 staging · Deploying assets · 31s
-```
-
-普通输出不会直接进入 Working 行，只展示结构化进度、百分比和可识别阶段。
-
-### 快工具队列与耗时粘留
-
-执行时间不足 1.5 秒的工具不会被跳过：快工具排队逐个播报约 1 秒，最后一条粘留约 3 秒，并优先使用 PI 单调时钟 `durationMs` 显示真实耗时（亚秒精确到毫秒，如 `✓ 翻翻 foo.ts · 87ms` / `✗ 跑命令 npm test · 420ms`）。每轮从思考切入第一个工具时，还会短暂显示一句开场过渡语（如「想好了，上手」）。
-
-### 嵌套工具与流式参数感知（PI 1.8+）
-
-- 支持 `codemode` / `ctx.executeTool()` 产生的嵌套调用（`parentToolCallId`）：在父工具旁实时展示 `↳ <子调用>`，不重复计入顶层工具总数或连击。
-- 监听 `toolcall_start` / `toolcall_delta`：流式生成大型 `write` / `edit` 参数时立即离开「呼叫模型…」等待态。
-- 支持 `tool_search`、`codemode`、`pwsh` 及通用 MCP 工具参数回退提取。
-
-### 等待用户确认感知（PI 1.8+）
-
-监听 `ui_prompt_start` / `ui_prompt_end`：当工具或扩展弹出阻塞式确认、选择或输入对话框时，Working 行立即显示 `等待你确认…` / `Waiting for your input…`，并自动暂停思考、工具与会话活跃计时，避免把等待人的时间算成模型耗时。
-
-### 思考文案池
-
-思考时轮换 100+ 条口语化短句（中/英双语），约 2.6 秒一换：
-
-```
-嗯…让我捋捋 → 盘一下盘一下 → 大脑转起来了 → 思考.gif → 啾，让我想想 → lol → 别催别催
-```
-
-长时间思考自动分档：
-
-- 30 秒：`转圈圈…`、`马上马上`、`嗯，让我细想想`
-- 1 分钟：`还在努力…`、`烧脑中…`、`这题有点东西`
-- 5 分钟：`还没放弃…`、`这题真的硬…`、`我给跪了…`
-
-### 稀有彩蛋
-
-约 1/150 概率（平均 6–7 分钟一次）显示炫彩流光文案，停留 7.5 秒：
-
-```
-✦ S S R ！ ✦   ✧ 金色传说 ✧   ✶ 你发现我了 ✶
-```
-
-四层效果叠加：平滑色相梯度慢滚、亮度波浪呼吸、带下划线的高光从左扫到右、两侧金边花饰轮转。
-
-### 模型自述与聊天区清理
-
-默认开启。扩展通过 `before_agent_start` 向模型注入约定：每个步骤开始时单独一行写 `⏵ 你在做什么（≤20 字）`。
-
-- **Prompt Cache 安全（PI 1.8+）**：优先写入 `event.systemPromptOptions.sections.working_activity`（保持 provider prompt caching 命中），旧版 pi 自动回退到返回 `{ systemPrompt }`。
-- **边界安全解析**：每轮/每条消息重置流式缓冲；仅识别行首 `⏵`，处理连续 `⏵` 与无换行正文泄漏，保留 `foo.ts` / `v1.8.0` 等点号标识，剥离 ANSI/OSC 控制字符并按 80 显示列宽截断。
-- **聊天区可选弱化/隐藏（PI 1.8+）**：借助 `pi.registerMarkdownTransformer`，可通过 `narrationDisplay`（`/activity narration show|dim|hide`，默认 `show`）在聊天区将代码块外的独立 `⏵` 行弱化为引用块或隐藏，不修改会话历史与 LLM 上下文。
-
-可在配置中设 `"narrate": false` 或执行 `/activity narrate off` 关闭自述。
-
-```
-⏵ 查一下报错原因        →  Working 行：查一下报错原因 · 搜搜 error.log
-⏵ 给补丁跑个验证        →  Working 行：给补丁跑个验证 · 跑命令 node test
-```
-
-### 配速、任务级计时与排队感知
-
-- 思考中：`嗯… · 总1m23s`（跨 `steer` / `followUp` 插话保留任务级总耗时）
-- 排队插话：监听 `input` 与 `ctx.hasPendingMessages()`，运行中有排队消息时显示 `+N 排队` / `+N queued`
-- 工具中：`改改 file.ts · 3s`
-- 结束后：底部状态区显示 `搞定 ✓ · 4 工具 · 想3s 干2s`，对话区末尾通知 `⏱ 总用时 1m23s · 4 工具 · 想12s 干11s`；同时清空 Working 行与事件总线状态，正确识别早期中断（`agent_settled.aborted`）
-
-### 上下文预警与常驻 HUD
-
-每 3 秒检查一次 context 用量，超过预警阈值（默认 80%）变黄、超过危险阈值（默认 95%）变红：
-
-```
-⚠ 上下文85% · 嗯… · 总1m23s
-```
-
-`contextWarnAt: 0` 仅关闭黄色预警，不影响红色 `contextDangerAt` 独立生效（设为 `0` 可单独关闭危险阈值）。另提供可选 `contextHud` 特性开关，开启后在未达阈值时显示轻量 `ctx XX%` 后缀。
-
-### 连击与慢工具
-
-- 连续 5 个以上工具触发 `火力全开×N`（并行工具计入连击）；10 个以上在收尾时显示 `十连击`。
-- 单个工具超过 30 秒时加 `这个有点慢 ·` 前缀。
-
-### 工具剩余时间
-
-工具回报进度百分比时（支持结构化 `percent` / `percentage` / `progressPercent` / `current/total` 以及文本流中的 `%`），在已运行满 1 秒后按完成比例推算剩余时间（超过 60 秒自动格式化为 `XmYs`）：
-
-```
-拉取模型权重 · 42% · 还剩~11s
-```
-
-没有百分比进度的工具不显示剩余时间，不影响其他信息。
-
-### git 分支上下文
-
-检测到 git 操作（`git` / `gh` 等工具名，或 `bash` / `pwsh` / `powershell` / `cmd` 等命令参数 `command` / `cmd` / `cmdline` 里含 `git `）时显示当前分支，缓存 20 秒、异步刷新且 TTL 过期时不闪烁清空、不阻塞渲染：
-
-```
-拉代码 · main · 3s
-```
-
-非 git 仓库自动隐藏。
-
-### 中英双语（i18n）
-
-支持 `lang: "auto" | "zh" | "en"`（默认 `"auto"`，按 `PI_LANG` / `LC_ALL` / `LC_MESSAGES` / `LANG` 与 `Intl` 本地化自动识别）。全套思考/等待/工具/彩蛋/失败/收尾文案、自述指令与命令提示均支持中英热切换（`/activity lang auto|zh|en` 或设置面板）。
-
-### 主题与终端适配
-
-- 星辉与炫彩流光均使用前景专用重置 `\x1b[39m`（不破坏外层背景色）；
-- 自动适配亮色主题（`theme.appearance === "light"`，亮背景采用加深对比而非泛白）；
-- 检测 `theme.getColorMode()`：非真彩终端（256 色等）优雅回退到主题 accent，不输出乱码 RGB；
-- 使用列宽感知截断（`pi-tui` `visibleWidth` / `truncateToWidth` / `stripTerminalSequences`），窄终端不换行抖动。
-
-### 时间感知
-
-- 本地时间 0–6 点：思考池混入 `修仙中…`、`夜猫子出没`、`熬夜冠军` 等深夜文案。
-- 周末：首次会话显示一句 `周末也在卷？` 或 `放假也陪你`。
-
-### 动画预设
-
-`/activity` 打开交互选择器，或 `/activity frames <name>` 直接切换。内置 31 个预设（另支持 `random` 每轮随机），默认 `moon8`：
-
-`moon8` `claude` `star2` `sand` `triangle` `box` `box2` `corners` `point` `layer` `flip` `aesthetic` `hamburger` `moon` `whale-spout` `whale-spin` `comet` `breathe` `dots` `arrow` `spark` `bar` `braille` `arc` `circle` `grow` `noise` `bounce` `bar2` `dqpb` `toggle`（+ `random`）。
-
-### 英文冷幽默
-
-`lol` `hm` `oh` `ok` `um` `heh` `uh` `nah` `mm` `wow` `nice` `rgrg` `done` `again` `gg` `ez` 会穿插在中文文案中。
-
-### 失败文案
-
-工具出错时不再只显示 `✗`，而是随机显示一句失败文案：
-
-```
-翻车了 · 读文件 config.json ✗
-权限不对？ · 跑命令 npm i ✗
-```
-
-### 子代理计数
-
-并行多个子代理时显示 `小弟×N`：
-
-```
-派个小弟 修测试 · 小弟×3 · 另 2 项
-```
-
-### 流式速率
-
-`showTokPerSec: true` 后，按 `text_delta` 的中英文字符粗估流式 token 速率：
-
-```
-~42 tok/s · 嗯… · 总1m23s
-```
-
-pi 的流式事件不提供逐段 usage，因此这是实时估算值；收尾摘要中的 token 数仍使用模型返回的实际 usage。
-
-### 节假日彩蛋
-
-自动检测元旦、春节、情人节、愚人节、劳动节、儿童节、万圣节、平安夜、圣诞与跨年，思考池混入节日文案，并使用七彩流光渲染。
-
-### 模型与思考等级切换梗
-
-- `/model` 切换模型时显示一句与模型名相关的文案，2.5 秒后恢复（会话恢复 `source === "restore"` 时不打扰）。
-- 监听 `thinking_level_select`：交互切换思考等级时短暂提示当前档位。
-
-### 累计活跃提醒
-
-默认每累计活跃 3 小时提醒一次休息。使用真实挂钟增量计时，仅统计 agent 真正运行的活跃时间（自动排除空闲与 `ui_prompt` 等待用户确认时间）；`workRemindAt: 0` 关闭，或改成其他小时数。
-
-### 成本与 token 核算
-
-每轮结束（≥3 秒）时在通知中追加本轮成本与 token 总量，读取 pi 官方核算的 `usage.cost.total`，覆盖主消息（去重后统计）、`tool_result.usage`、上下文压缩消耗与 `pi.appendUsage()` 记账条目（`UsageEntry`）：
-
-```
-⏱ 总用时 2m12s · 15 工具 · 想 123s 干 6s · 💰 $0.087 · 🔥 34.2k tok
-```
-
-`/activity stats` 查看分项：本轮 / 会话累计花费、缓存命中率、思考 token 与真实累计活跃时长。
-
-| 字段 | 来源 |
-|---|---|
-| 成本 | pi 官方 `usage.cost.total`（含缓存折扣、阶梯价、工具与 `UsageEntry`） |
-| token | input + output + cacheRead + cacheWrite |
-| 缓存命中 | cacheRead / (input + cacheRead) |
+<br>
+
+<h3 align="center">模型开口自述，聊天区依然清爽</h3>
+
+<p align="center">每步动手前，模型先写一句「<code>⏵ 查一下报错原因</code>」直达状态行。pi 1.8+ 还能在聊天区把原始 <code>⏵</code> 行弱化或隐藏，不动历史，也不破坏 Prompt Cache。</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/f-narration-zh-dark.webp">
+    <img src="docs/assets/f-narration-zh-light.webp" width="100%" alt="模型 ⏵ 自述进入工作状态行并在聊天区保持清爽">
+  </picture>
+</p>
+
+<br>
+
+<h3 align="center">审批、限流、排队、团队任务，一眼看清</h3>
+
+<p align="center">上下文预警、待办进度、后台作业、Agent Team 成员与排队插话收进紧凑 HUD。卡在审批、重试退避、压缩或等你点确认时，状态行会直接挑明。</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/f-hud-states-zh-dark.webp">
+    <img src="docs/assets/f-hud-states-zh-light.webp" width="100%" alt="HUD 徽章与审批、重试、压缩、排队状态展示">
+  </picture>
+</p>
+
+<br>
+
+<h3 align="center">31 套动画、双语热切、彩蛋与深夜陪伴</h3>
+
+<p align="center">月相、喷水鲸鱼、星火与点阵随手切换，中英双语即时生效。思考太久会自动分档，半夜干活会冒出深夜文案，1/150 掉出炫彩彩蛋；想安静就一键切极简。</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/f-craft-zh-dark.webp">
+    <img src="docs/assets/f-craft-zh-light.webp" width="100%" alt="动画预设、双语切换、彩蛋与极简模式">
+  </picture>
+</p>
+
+<br>
+
+## 两个平台，一套状态行理念
+
+两个版本共享同一套状态机节奏——等待、思考、跑工具、收尾摘要——以及克制的文案风格，但各自紧贴宿主的原生能力，不生搬硬套。
+
+| 维度 | pi 版（`pi-working-activity` `v1.10.0`） | DSH 版（`dsh-working-activity` `v0.7.0`） |
+| --- | --- | --- |
+| **宿主与运行时** | pi CLI `>= 0.81.0`（PI `1.8+` 完整特性），Node `>= 22.19.0`，无构建直载 TS | DSH `0.1.0-rc.6`–`0.2.2-rc.5`（前瞻兼容 `0.2.3-alpha.4+`），Node `^22.19 \|\| >= 24`，Cordis 插件 + Web bundle |
+| **覆盖界面** | pi CLI 终端（并通过 `working-activity:status` 事件总线同步给 `PiPilot` 等扩展） | `dsh-tui`、DSH Web UI、桌面 GUI（`deepseek-harness-desktop`） |
+| **通道与存储** | `ctx.ui.setWorkingMessage` / `setWorkingIndicator`，配置存 `~/.pi/agent/working-activity.json` | `workingActivity` 会话投影（默认零日志写入）；可选 `publish: true` 追加 ignorable 记录 |
+| **独有能力** | 工具进度百分比与剩余时间 ETA、快工具队列与亚秒耗时粘留、嵌套工具 (`codemode`)、等用户确认暂停计时、聊天区 `⏵` 弱化/隐藏、成本与 token 核算、压缩感知、`git` 分支、`/activity settings` 面板与 `/activity doctor` | 一次折叠服务三端、跨插话任务级总用时、紧凑 HUD（`ctx`/待办/后台任务/子代理/Agent Team 与 `teamTasks`/目标/计划/排队）、Web/GUI 阻塞态 (`approval`/`retry`/`compaction`) 与失败态、多面板独立跳秒、9 个子路径导出 |
+| **默认配置 / 模式** | 31 套内置动画（+ `random`，默认 `moon8`），`lively` / `minimal` + 13 项特性开关 | `./frames` 共享预设（默认 `moon8`），`lively` / `minimal` + 17 项特性开关 |
+| **许可证** | MIT | BSD-3-Clause |
+
+核心体验在两端保持一致：
+
+- **真实工具活动**：运行中显示动词、参数细节与已耗时（如 `翻翻 src/index.ts`、`跑命令 npm test · 12s`）；失败工具带 `✗` 与随机失败文案。
+- **活人感文案与节制**：100+ 条中英双语思考短句穿插冷幽默英文（`lol`、`hm`、`rgrg` 等），长思考按 30 秒 / 1 分钟 / 5 分钟自动分档，凌晨 0–6 点、周末和十个节假日各有彩蛋，游戏梗只放在 1/150 稀有彩蛋池。
+- **模型自述（`⏵`）**：默认开启，提示模型在步骤开头写一行 `⏵ …` 实时推到状态行；不想用可随时关闭 `narrate: false`。
+- **任务级总用时与收尾摘要**：跨用户插话持续累计整轮任务时间，结束时汇报工具数、想/干耗时拆分（pi 版 ≥3 秒还会附上本轮成本与 token）。
+- **无侵入与零遥测**：不注册工具、不污染模型上下文、不发任何网络请求，全部状态都在本地实时推导。
+
+## 详细手册与技术参考
+
+按需展开对应平台文档；DSH 版的完整契约与架构也可直接看 [插件包中文 README](packages/activity/working-activity/README.zh.md)（[English](packages/activity/working-activity/README.md)）。
+
+<details>
+<summary><b>pi 版：命令手册与交互面板（/activity）</b></summary>
+<br>
+
+pi 版支持 Tab 自动补全（`getArgumentCompletions`），覆盖全部子命令、31 套预设、语言、自述显示与 13 项特性键。
+
+#### `/activity` 子命令一览
+
+| 命令 | 说明 |
+| --- | --- |
+| `/activity settings` | 打开可搜索设置面板（支持鼠标 `handleMouse` 与 OSC 7501 阻塞态报告），顶部按当前主题实时预览动画与文案，改动即写盘 |
+| `/activity doctor` | 检查配置 JSON 与阈值合法性、31 套动画结构、特性键、主题亮暗与真彩模式、配置目录读写权限 |
+| `/activity` | 打开动画预设交互选择器 |
+| `/activity frames <name>` | 切换预设（如 `/activity frames claude`），`random` 每轮随机 |
+| `/activity lang auto\|zh\|en` | 切换中英文或自动检测（热生效） |
+| `/activity narrate on\|off` | 开关 `⏵` 模型自述 |
+| `/activity narration show\|dim\|hide` | 切换聊天区代码块外独立 `⏵` 行的显示方式：原样 / 弱化引用 / 隐藏（PI `1.8+`） |
+| `/activity mode lively\|minimal` | 总模式：活力（全套文案与彩蛋） / 极简（只留真实工具、计时与预警） |
+| `/activity feature` | 查看全部 13 项特性开关状态（`*` 表示手动覆盖模式默认） |
+| `/activity feature <名> on\|off\|auto` | 单项开关，`auto` 恢复跟随当前模式 |
+| `/activity status` | 显示当前完整配置摘要 |
+| `/activity warn <0-100>` | 修改黄色上下文预警阈值（`0` 关闭预警，不影响危险阈值） |
+| `/activity danger <0\|n>` | 修改红色上下文危险阈值（`0` 关闭） |
+| `/activity tps on\|off` | 开关流式 `~tok/s` 估算显示 |
+| `/activity remind <0-24>` | 设置累计活跃提醒间隔小时数（`0` 关闭） |
+| `/activity phrase add <文案>` | 追加自定义思考短语（最长 48 字符） |
+| `/activity phrase list` | 查看已添加的自定义短语 |
+| `/activity stats` | 查看本轮与会话统计：工具数、想/干耗时、最大连击、子代理数、花费、token、缓存命中率、思考 token、真实活跃时长 |
+| `/activity config export` | 导出当前配置到当前工作目录 `working-activity.export.json` |
+| `/activity config import <路径>` | 从文件导入配置并立即生效（支持含空格路径与引号，按 `ctx.cwd` 解析） |
+
+#### pi 版特色行为与 PI 1.8+ 能力
+
+- **工具进度与剩余时间 ETA**：监听 `tool_execution_update`，优先读取结构化 `percent` / `percentage` / `progressPercent` / `current/total`，并识别 bash 等流式输出里的下载、构建、测试与部署阶段及 `%`（普通日志不进入状态行）。运行满 1 秒且存在百分比时自动推算剩余时间（超过 60 秒格式化为 `XmYs`，如 `拉取模型权重 · 42% · 还剩~11s`）。
+- **快工具队列与亚秒粘留**：耗时不足 1.5 秒的工具不跳过——排队逐条播报约 1 秒，最后一条粘留约 3 秒，并优先使用 PI 单调时钟 `durationMs` 精确到毫秒（如 `✓ 翻翻 foo.ts · 87ms` / `✗ 跑命令 npm test · 420ms`）。每轮从思考切入第一个工具时还会短暂闪过一句开场过渡语（如「想好了，上手」）。
+- **嵌套工具与流式参数感知（PI 1.8+）**：识别 `codemode` / `ctx.executeTool()` 的嵌套调用（`parentToolCallId`），在父工具旁显示 `↳ <子调用>` 且不重复计入顶层工具数或连击；监听 `toolcall_start` / `toolcall_delta`，流式生成大块 `write`/`edit` 参数时立即离开「呼叫模型…」等待态；内置 `tool_search`、`codemode`、`pwsh` 与通用 MCP 参数回退提取。
+- **等待用户确认感知（PI 1.8+）**：监听 `ui_prompt_start` / `ui_prompt_end`，弹出确认/选择/输入对话框时立即显示 `等待你确认…` / `Waiting for your input…`，并暂停思考、工具与累计活跃计时，不把等人的时间算成模型耗时。
+- **连击、慢工具、子代理与排队**：连续 ≥5 个工具触发 `火力全开×N`（并行计入），≥10 个收尾显示 `十连击`；单工具超 30 秒加 `这个有点慢 ·` 前缀；并行多子代理显示 `小弟×N`；监听 `input` 与 `ctx.hasPendingMessages()`，运行中有排队消息显示 `+N 排队` / `+N queued`；正确识别早期中断（`agent_settled.aborted`）。
+- **git 分支上下文**：检测到 `git` / `gh` 等工具或 `bash` / `pwsh` / `powershell` / `cmd` 参数（`command`/`cmd`/`cmdline`）含 `git ` 时展示当前分支（如 `拉代码 · main · 3s`），20 秒异步缓存、刷新时不闪烁，非 git 仓库自动隐藏。
+- **上下文预警与常驻 HUD**：每 3 秒检查一次用量，超 `contextWarnAt`（默认 80%）变黄、超 `contextDangerAt`（默认 95%）变红；`contextWarnAt: 0` 仅关黄警不影响红警；开启可选特性 `contextHud` 可在未达阈值时显示轻量 `ctx XX%` 后缀。
+- **成本、token 与压缩感知**：每轮结束（≥3 秒）在通知末尾附加花费与 token；监听 `session_compact` / `session_compact_failed`，在压缩成功、取消或失败时给出反馈（`tokensAfter` 缺省时保留 `tokensBefore`），压缩开销计入统计。
+
+| 统计字段 | 数据来源 |
+| --- | --- |
+| 成本 | pi 官方 `usage.cost.total`（覆盖去重后的主消息、`tool_result.usage`、上下文压缩与 `pi.appendUsage()` `UsageEntry`） |
+| token | `input + output + cacheRead + cacheWrite` |
+| 缓存命中 | `cacheRead / (input + cacheRead)` |
 | 思考 | reasoning token（output 的子集，不重复计费） |
 
-### 上下文压缩感知
+- **流式速率、切换梗、节假日与久坐提醒**：`showTokPerSec: true` 按 `text_delta` 中英文字符实时粗估 `~tok/s`（收尾仍以模型真实 usage 为准）；`/model` 切换模型闪现 2.5 秒定制梗（会话恢复 `source === "restore"` 不打扰），`thinking_level_select` 短暂提示思考档位；自动识别元旦、春节、情人节、愚人节、劳动节、儿童节、万圣节、平安夜、圣诞与跨年并以七彩流光展示；累计活跃每满 `workRemindAt` 小时（默认 3 小时，按真实挂钟增量计算，自动剔除空闲与等用户确认时段）提醒休息。
 
-监听 `session_compact` 与 `session_compact_failed` 事件，上下文压缩成功、取消或失败时给出清晰反馈（遵循 `minimal` 模式与 `phrases` 开关，压缩后 `tokensAfter` 暂缺时仍保留 `tokensBefore`）：
+</details>
 
-```
-🗜️ 瘦了个身 · 45.0k→12.0k tok · 省了 73%
-🗜️ 装不下了 · 压缩前 45.0k tok · 马上重试
-```
+<details>
+<summary><b>pi 版：完整配置项、31 套动画预设、事件总线与故障排查</b></summary>
+<br>
 
-压缩调用的成本与 token 均会累计到本轮 / 会话统计。
-
-### 自定义工具映射
-
-`customActions` 按工具名精确匹配，为自己的工具 / MCP 定义文案（配置中的值不会当正则执行）：
+配置文件位于 `~/.pi/agent/working-activity.json`（首次运行自动生成）：
 
 ```json
 {
+  "frames": "moon8",
+  "lang": "auto",
+  "mode": "lively",
+  "narrate": true,
+  "narrationDisplay": "show",
+  "contextWarnAt": 80,
+  "contextDangerAt": 95,
+  "showTokPerSec": false,
+  "workRemindAt": 3,
+  "customPhrases": ["咖啡续上"],
   "customActions": {
     "my_deploy": ["部署一下", "上线中"],
     "format_code": ["格式化", "整理代码"]
-  }
+  },
+  "features": {
+    "rareEggs": true,
+    "contextHud": false
+  },
+  "debugLog": false
 }
 ```
 
-### 交互设置面板
-
-`/activity settings` 打开可搜索、支持鼠标交互（`handleMouse`）与 OSC 7501 阻塞状态报告的设置面板，统一调整模式、语言、动画、自述、聊天区 `⏵` 显示、速率、上下文阈值、活跃提醒和全部特性开关。面板顶部使用当前主题实时播放动画与文案预览；每次切换立即持久化。
-
-### 内置 Doctor
-
-`/activity doctor` 检查：
-
-- 配置 JSON 是否可解析、字段类型与阈值关系是否有效；
-- 当前预设与全部 31 套动画结构是否完整；
-- 特性键是否认识；
-- 当前主题亮暗外观、色彩模式与 RGB accent 提取状态；
-- 配置目录与文件是否真正可读写。
-
-### 双模式与特性开关
-
-```
-/activity mode minimal   →  只显示真实工具 + 计时 + 预警
-/activity mode lively    →  全套俏皮文案 + 彩蛋（默认）
-```
-
-单特性独立开关（覆盖模式默认）：
-
-```
-/activity feature              →  列出所有特性状态
-/activity feature rareEggs off →  只关彩虹彩蛋
-/activity feature shimmer auto →  恢复跟随模式
-```
-
-可开关特性：`phrases`（俏皮文案）`rareEggs`（彩虹彩蛋）`nightPhrases`（深夜文案）`weekend`（周末问候）`holidays`（节假日）`combo`（连击）`failPhrases`（失败文案）`modelQuips`（模型/思考档位梗）`shimmer`（星辉扫过）`continuePhrases`（打断接梗）`cost`（成本与 token）`contextHud`（常驻轻量 `ctx XX%` HUD，默认关）`queue`（排队消息徽章）
-
-## 安装
-
-```sh
-pi install npm:pi-working-activity
-```
-
-## 配置
-
-配置文件：`~/.pi/agent/working-activity.json`（首次运行自动生成）。
+#### 配置项全表
 
 | 键 | 类型 | 默认值 | 说明 |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `frames` | `string` | `"moon8"` | 动画预设名（共 31 套），`"random"` 每轮随机 |
-| `lang` | `"auto" \| "zh" \| "en"` | `"auto"` | 文案与 UI 语言，`"auto"` 自动检测系统语言 |
+| `lang` | `"auto" \| "zh" \| "en"` | `"auto"` | 语言；`"auto"` 按 `PI_LANG` / `LC_ALL` / `LC_MESSAGES` / `LANG` → `Intl` → `zh` 自动识别 |
 | `narrate` | `boolean` | `true` | `⏵` 模型自述开关（显式 `false` 关闭） |
-| `narrationDisplay` | `"show" \| "dim" \| "hide"` | `"show"` | 聊天区原始 `⏵` 行渲染方式（需 PI 1.8+） |
-| `contextWarnAt` | `number` | `80` | 上下文预警阈值（百分比），`0` 关闭（不影响危险阈值） |
-| `contextDangerAt` | `number` | `95` | 上下文危险阈值，超过后变红，`0` 关闭 |
+| `narrationDisplay` | `"show" \| "dim" \| "hide"` | `"show"` | 聊天区原始 `⏵` 行渲染方式（PI `1.8+` `registerMarkdownTransformer`） |
+| `contextWarnAt` | `number` | `80` | 黄色上下文预警阈值（%），`0` 关闭（不影响危险阈值） |
+| `contextDangerAt` | `number` | `95` | 红色上下文危险阈值（%），`0` 关闭 |
 | `showTokPerSec` | `boolean` | `false` | 流式输出时显示 `~tok/s` 估算速率 |
 | `workRemindAt` | `number` | `3` | 累计活跃 N 小时提醒休息，`0` 关闭 |
 | `customPhrases` | `string[]` | `[]` | 追加到思考文案池的自定义短句 |
-| `customActions` | `object` | — | 自定义工具 → 文案映射，如 `{"my_tool": ["搞一下","整一个"]}` |
+| `customActions` | `object` | — | 自定义工具名 → 文案映射（精确匹配，不按正则执行） |
 | `debugLog` | `boolean` | `false` | 调试日志（`~/.pi/agent/working-activity-debug.log`，运行期与启动均限 512KB） |
-| `mode` | `string` | `"lively"` | `"minimal"` 只保留功能性信息 |
-| `features` | `object` | — | 单特性开关，如 `{"rareEggs": false, "contextHud": true}`，覆盖 mode 默认 |
+| `mode` | `"lively" \| "minimal"` | `"lively"` | `"minimal"` 只保留功能性信息 |
+| `features` | `object` | — | 单特性开关，显式布尔值覆盖 `mode` 默认 |
 
-## 命令
+#### 13 项特性开关（`features`）
 
-支持 Tab 自动补全（`getArgumentCompletions`），覆盖全部子命令、预设、语言、自述显示与特性键。
+`phrases`（俏皮文案） · `rareEggs`（彩虹彩蛋） · `nightPhrases`（深夜文案） · `weekend`（周末问候） · `holidays`（节假日） · `combo`（工具连击） · `failPhrases`（失败文案） · `modelQuips`（模型/思考档位梗） · `shimmer`（星辉扫过） · `continuePhrases`（打断接梗） · `cost`（成本与 token） · `contextHud`（常驻轻量 `ctx XX%` HUD，默认关） · `queue`（排队消息徽章）。
 
-| 命令 | 说明 |
-|---|---|
-| `/activity settings` | 打开可搜索设置面板，实时预览动画与文案 |
-| `/activity doctor` | 检查配置、主题、预设和持久化权限 |
-| `/activity` | 打开动画预设交互选择器 |
-| `/activity frames <name>` | 直接切换预设，如 `/activity frames claude` |
-| `/activity frames random` | 每轮随机一个预设 |
-| `/activity lang auto\|zh\|en` | 切换语言（自动 / 中文 / 英文） |
-| `/activity narrate on\|off` | 开关模型自述 |
-| `/activity narration show\|dim\|hide` | 切换聊天区 `⏵` 行显示方式（原样 / 弱化引用 / 隐藏） |
-| `/activity mode lively\|minimal` | 总开关：花哨 / 极简 |
-| `/activity feature` | 列出所有特性开关状态 |
-| `/activity feature <名> on\|off\|auto` | 单特性开关，auto 恢复跟随模式 |
-| `/activity status` | 显示当前所有配置 |
-| `/activity warn <0-100>` | 修改上下文预警阈值，0 = 关闭预警 |
-| `/activity danger <0\|n>` | 修改红色危险阈值，0 = 关闭 |
-| `/activity tps on\|off` | 开关流式 `~tok/s` 估算显示 |
-| `/activity remind <0-24>` | 设置累计活跃提醒间隔，0 = 关闭 |
-| `/activity phrase add <文案>` | 追加自定义思考短语 |
-| `/activity phrase list` | 列出所有自定义短语 |
-| `/activity stats` | 本轮 + 会话统计：工具数、想/干比、成本、token、缓存命中、思考 token、真实活跃时长 |
-| `/activity config export` | 导出当前配置 JSON 到当前目录 `working-activity.export.json` |
-| `/activity config import <路径>` | 从文件导入配置并立即生效（支持含空格路径与引号，按 `ctx.cwd` 解析） |
+#### 31 套内置动画预设（+ `random`）
 
-## 模型自述原理
+`moon8`（默认） · `claude` · `star2` · `sand` · `triangle` · `box` · `box2` · `corners` · `point` · `layer` · `flip` · `aesthetic` · `hamburger` · `moon` · `whale-spout` · `whale-spin` · `comet` · `breathe` · `dots` · `arrow` · `spark` · `bar` · `braille` · `arc` · `circle` · `grow` · `noise` · `bounce` · `bar2` · `dqpb` · `toggle`（另支持 `random` 每轮随机）。
 
-1. 扩展通过 `before_agent_start` 写入 `event.systemPromptOptions.sections.working_activity`（保留 prompt cache；旧版 pi 回退到 `systemPrompt`）：「在正文最前面单独一行写 `⏵ 你正在做的事（≤20 字）`，然后换行继续回复」。
-2. 模型在流式输出中写下 `⏵ 查一下报错原因`。
-3. 扩展在每轮与每条消息开始时清空缓冲，实时提取最新行首 `⏵` 并做边界/宽度清洗，显示在 Working 行。
-4. 可通过 `narrationDisplay`（`dim` / `hide`）仅在聊天区渲染层弱化或隐藏原始 `⏵` 行；自述最低展示 2 秒，流式活跃时不消失，安静 5 秒后退回普通文案。
+#### `⏵` 模型自述机制
 
-## 文案风格
+1. 扩展在 `before_agent_start` 中优先写入 `event.systemPromptOptions.sections.working_activity`（PI `1.8+`，保持 Prompt Cache 命中；旧版 pi 自动回退 `{ systemPrompt }`），约定每步开头单独一行写 `⏵ 你在做什么（≤20 字）`。
+2. 每轮与每条消息开始时清空流式缓冲，仅识别行首 `⏵`，处理连续 `⏵` 与无换行正文泄漏，保留 `foo.ts` / `v1.8.0` 等带点标识，剥离 ANSI/OSC 控制字符并按 80 显示列宽截断。
+3. 自述最低展示 2 秒，流式活跃期间保持，安静 5 秒后平滑回退到常规文案。
+4. `narrationDisplay` 为 `dim` 或 `hide` 时，通过 `pi.registerMarkdownTransformer` 仅在聊天区渲染层弱化为引用块或隐藏代码块外的独立 `⏵` 行，不修改会话历史与发给模型的上下文。
 
-- 中文：短、口语、俏皮，不说教不摆谱。
-- 英文：面无表情的冷幽默，穿插在中文文案中制造反差，亦提供完整英文文案池。
-- 游戏梗（SSR、金色传说、gg、ez）只放在稀有彩蛋池（1/150 爆率），不影响日常使用。
+#### 扩展事件总线（`working-activity:status`）
 
-## 开发
+每次状态行变化时，扩展都会向 pi 事件总线广播去除了 ANSI 转义的纯文本快照：
 
-需要 Node.js `>= 22.19.0`（对齐 PI 1.8.0）。
-
-```sh
-npm run check       # 语法/类型检查（npm run typecheck 的别名）
-npm run typecheck   # TypeScript 类型检查
-npm test            # 测试（无需 --test-force-exit，全部定时器干净退出）
+```ts
+pi.events.on("working-activity:status", ({ text }: { text: string | null }) => {
+  // 工作中为当前纯文本状态行；空闲或回合结束时为 null
+});
 ```
 
-pi 版没有构建步骤，`extensions/index.ts` 即发布源码。
+`PiPilot` 等伴生扩展或自定义状态栏可直接订阅该事件复用实时状态，无需耦合终端渲染细节。
 
----
+#### 主题、终端适配与故障排查
 
-# DSH 版
+- **色彩与背景安全**：星辉与四层炫彩流光（平滑色相梯度、亮度波浪呼吸、下划线高光扫过、两侧金边花饰轮转）全部使用前景专用重置 `\x1b[39m`（及 `\x1b[22;39m` / `\x1b[24m`），绝不破坏外层背景色；亮色主题（`theme.appearance === "light"`）采用加深对比而非泛白；检测 `theme.getColorMode()`，256 色等非真彩终端自动回退到主题 `accent`。
+- **列宽预算**：全程使用 `pi-tui` 的 `visibleWidth` / `truncateToWidth` / `stripTerminalSequences`，窄终端不换行抖动。
+- **排错**：运行 `/activity doctor` 自检配置、预设与主题提取状态；或在配置里设 `"debugLog": true` 查看 `~/.pi/agent/working-activity-debug.log`（上限 512KB）。
 
-DSH 版是 DeepSeek Harness 的 cordis 宿主插件，包名 `dsh-working-activity`。它把会话的持久事件流与实时模型输出折叠成一条工作状态行，经 `workingActivity` 会话投影提供给 TUI、Web UI 与桌面 GUI。浏览器与桌面端不写会话日志。
+</details>
 
-完整文档见：
+<details>
+<summary><b>DSH 版：配置、投影/记录契约与版本兼容性矩阵</b></summary>
+<br>
 
-- 插件包 README：[英文](packages/activity/working-activity/README.md) / [中文](packages/activity/working-activity/README.zh.md)
-- [DSH 版完整文档](docs/dsh-working-activity.md)（安装、挂载机制、配置、Web UI 契约、已知限制）
-- [0.1.7-rc.2 宿主形状审计](docs/host-shape-audit-0.1.7-rc.2.md)（历史基线，含 0.2.x RC2 附注）
-- [GUI 兼容性](docs/gui-compatibility.md)
+DSH 版是自挂载 Cordis bundle，全部 12 项框架 `peerDependencies` 在 `peerDependenciesMeta` 中均标为 `optional: true`（避免拉下重复宿主副本，且不因冻结在 `0.2.0-rc.2` 的 `@deepseek-ai/dsh-invariants` 阻塞安装）。安装后 CLI 的 reconcile 步骤自动将其加入 `dsh.profile.bundles`，启动时 `cordis.patch.yml` 自动插入 `working-activity` 行。
 
-## 功能概览
+#### 覆盖配置与检查组合
 
-- **状态行**：`waiting` → `thinking` → `tool` → `done` 四相位，思考文案轮换、长思考分档、深夜 / 周末 / 节假日文案、稀有彩蛋、工具连击、模型切换梗与失败文案。
-- **工具活动**：运行中工具显示动词 + 参数细节 + 已耗时；`tool/result` 按精确 call id 配对，失败工具带 `✗` 与失败文案。
-- **收尾摘要**：`搞定 ✓ · N 工具 · 想Xs 干Ys`，短暂钉住最后一个工具片段。
-- **模型自述**：`narrate: true` 时注入 `⏵` 约定并实时展示。
-- **双语文案**：中 / 英两套池，`lang: auto | zh | en`，跟随 dsh-tui 的语言链。
-- **任务级总用时**：`总` 跨用户插话累计；回合进行中插话留在 `next-turn` 队列，任务继续，回合结束且队列为空才结束任务。done 摘要的工具数、思考/干活耗时与 token 也按任务聚合。
-- **紧凑 HUD**：`ctx 62%`（阈值告警）、`2/5 待办`、后台任务、子代理 / Agent Team 成员与活跃 `teamTasks`（兼容 `0.2.2+` 毕业后的持续队友）、目标、计划、排队输入；逐项可关，宿主缺少的信号不显示。
-- **无侵入**：不注册工具、不追加 surface 事件、不进入模型历史。
-
-## 安装
-
-```sh
-dsh plugin --profile <profile> add dsh-working-activity
-```
-
-本包是自挂载 bundle，全部 12 项框架 `peerDependencies` 在 `peerDependenciesMeta` 中均标为 `optional: true`（避免拉下重复宿主副本，且不因冻结于 `0.2.0-rc.2` 的 `@deepseek-ai/dsh-invariants` 等可选服务阻塞安装）：`dsh plugin` 安装后，CLI 的 reconcile 步骤把它追加进 profile 的 `dsh.profile.bundles`，启动时 `cordis.patch.yml` 把 `working-activity` 行插入组合树。调整配置时，在 profile 用户层按 id 覆盖，不要插入第二个同 id 行：
+在 profile 用户层（`$DSH_HOME/profiles/<profile>/cordis.patch.yml`）**按 `id` 覆盖**，不要插入第二个同名 `id` 行：
 
 ```yaml
 - id: working-activity
   config:
+    lang: zh
     publishIntervalMs: 500
 ```
 
-TUI 场景请直接安装 `dsh-tui`：本包作为它的依赖自动挂载，不要再向同一个 profile 单独 add 本包。
+用 `dsh --profile <profile> --dump-config` 核对组合树。使用 `dsh-tui` 时直接安装 `@deepseek-harness-tui/dsh-tui`（它通过 `@deepseek-harness-tui/dsh-tui/working-activity` 挂载本包并固定 `publish: false`，同时复用 `./frames`、`./config`、`./lang`、`./projection` 子路径），不要向同一 profile 再单独 add `dsh-working-activity`。本包共提供 9 个子路径导出：`.`、`./client`、`./config`、`./events`、`./frames`、`./invariant`、`./lang`、`./projection`、`./status`。
 
-## 三个界面
+#### 三个界面与传输方式
 
-| 界面 | 传输 | 说明 |
-|---|---|---|
-| TUI（`dsh-tui`） | `workingActivity` 投影 | dsh-tui 通过 `@deepseek-harness-tui/dsh-tui/working-activity` 挂载本包，固定 `publish: false`，在状态行渲染投影值；同时复用本包的 `./frames`、`./config`、`./lang` 与 `./projection` 子路径导出。 |
-| Web UI | `workingActivity` 投影 | 客户端 bundle 在 `conversation.input.dock` 注册一行状态（id `activity`，order `15`）；`useProjection('workingActivity')` 读取。空闲 / 首个值之前不渲染，支持 `stalled`（`approval` / `retry` / `compaction`）与 `failed` 视觉状态，活跃相位在多面板客户端各自本地重算耗时并在页面隐藏时暂停。 |
-| 桌面 GUI | `workingActivity` 投影 | 与 Web UI 共用 `platform: "web"` 客户端入口、dock 座位与 `useProjection`；插件运行在内核 Web 客户端，peer 同时覆盖 React 18 / 19。 |
+| 界面 | 传输 | 落点与行为 |
+| --- | --- | --- |
+| **TUI（`dsh-tui`）** | `workingActivity` 投影 | 由 `dsh-tui` 挂载并渲染投影（固定 `publish: false`）；宿主组合 `ctx.tuiPrompt` 时另注册 `${activity}`（当前 DSH 线不组合该服务） |
+| **Web UI** | `workingActivity` 投影 | 内置 `lib/client.js` 在 `conversation.input.dock` 注册 `activity`（order `15`），经 `useProjection('workingActivity')` 读取；空闲不占位，支持 `stalled`（`approval` / `retry` / `compaction`）与 `failed` 视觉态，多面板各自本地跳秒并在页面隐藏时暂停 |
+| **桌面 GUI** | `workingActivity` 投影 | `deepseek-harness-desktop`（Tauri）复用 `platform: "web"` 入口、同一 dock 座位与 `useProjection`；运行在内核 Web 客户端内，peer `react: ^18.2.0 \|\| ^19.0.0` 同时覆盖 React 18 / 19（详见 [`docs/gui-compatibility.md`](docs/gui-compatibility.md)） |
 
-Web 端不再需要 `dsh-client-runtime` 补丁：`activity/status` 事件搬运方案已退役，投影是唯一通道。`publish: true` 仅用于重放会话日志的消费者：`0.2.x` 上写入 ignorable 的 `plugin:working-activity/status` 记录（`0.2.3-alpha.4+` 支持回退解析 `@deepseek-ai/dsh-session-store`），不会影响 resume；旧线降级为 legacy `activity/status` 事件，由类型注册垫片兜底。
+Web 端不再需要任何 runtime 补丁（`patches/webui-working-activity.patch` 仅用于已退役的 `0.1.0-rc.6`）。
 
-## 兼容性
+#### DSH 配置项全表
 
-| DSH 宿主线 | TUI | Web UI | 桌面 GUI | 验证 |
-|---|---|---|---|---|
+| 键 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `phrases` | `boolean` | `true` | 俏皮文案池；`false` 渲染朴素标签 |
+| `publish` | `boolean` | `false` | 为日志重放消费者追加工作状态记录：`0.2.x` 写 ignorable `plugin:working-activity/status`（不影响 resume），旧线降级为 legacy `activity/status`；第一方界面读投影，不需要开启 |
+| `tickMs` | `number` | `500` | 宿主重绘定时器开关（`0` 或 `100–5000` 步长 `50`）：`0` 为纯事件驱动（零定时器）；正值按 `nextWakeAt` 精确单次唤醒 |
+| `publishIntervalMs` | `number` | `2000` | 稳定行最小发布间隔（`500–30000`，步长 `500`） |
+| `detailLimit` | `number` | `40` | 路径、命令与模式最大展示长度（`8–120`） |
+| `customActions` | `object` | `{}` | 工具名 → 动作文案池（大小写不敏感） |
+| `narrate` | `boolean` | `true` | 注入 `⏵` 自述约定并实时展示；`false` 同时省略提示词段并禁止提取 `⏵` |
+| `lang` | `'auto' \| 'zh' \| 'en'` | `'auto'` | `auto` 依次读取 `./lang` 显式覆盖 → `DSH_TUI_LANG` → `~/.dsh-tui/lang.json` → 系统 locale |
+| `frames` | `string` | `'moon8'` | 帧预设名（供 UI 消费者读取） |
+| `mode` | `'lively' \| 'minimal'` | `'lively'` | 花哨 / 极简（`minimal` 保留 `context` HUD 与失败 `✗` 标记） |
+| `features` | `object` | `{}` | 17 项单特性开关：`phrases` `rareEggs` `nightPhrases` `weekend` `holidays` `combo` `failPhrases` `modelQuips` `continuePhrases` `context` `todos` `jobs` `subagents` `team` `goal` `plan` `queue` |
+| `customPhrases` | `string[]` | `[]` | 追加思考短语（深夜时段同样生效） |
+| `showTokPerSec` | `boolean` | `false` | 流式 `~tok/s` 估算 |
+| `workRemindAt` | `number` | `0` | 跨回合累计活跃 N 小时提醒休息（`0–24`，`0` 关闭） |
+| `hud` | `boolean` | `true` | 紧凑 HUD 总开关（最多 4 徽章，`done` 时 5 徽章，按 context → jobs → todos → team/subagents → goal → plan → queue 排序） |
+| `contextWarnAt` | `number` | `80` | `ctx` 徽章加 `⚠` 阈值（%） |
+| `contextDangerAt` | `number` | `95` | `ctx` 徽章加 `⛔` 阈值（%） |
+| `debugLog` | `boolean` | `false` | 将每个不同渲染行以 JSON 追加到 `~/.dsh-tui/working-activity-debug.log`（或 `DSH_WORKING_ACTIVITY_DEBUG_LOG`） |
+
+#### 投影与会话记录契约要点
+
+- **`workingActivity` 会话投影**：设 `wire.summary: false`（避免 DSH `0.2.2+` 为侧边栏冷会话触发折叠），优先使用 `register()` 返回的 `ProjectionHandle.stateOf(session)`（旧线回退 `registry.stateOf`）叠加实时 `⏵` 自述与首 token 时刻；携带 `phaseStartedAt` / `toolStartedAt` / `taskStartedAt` / `turnStartedAt` / `stalled` / `failed` 供客户端本地重算耗时与样式区分；字段未变时复用 wire 对象引用配合 `Object.is` 抑制多余广播。
+- **可选日志记录（`publish: true`）**：DSH `0.2.x` 通过 `appendPluginRecord()` 写入 `ignorable: true` 的 `plugin:working-activity/status`（`0.2.3-alpha.4+` 支持回退解析 `@deepseek-ai/dsh-session-store`），绝不破坏 resume；旧走廊（`0.1.0-rc.6`–`0.1.7-rc.2`）自动降级为 legacy `activity/status` 并通过幂等垫片向可达的 `dsh-session` 副本注册类型。不变量伴生插件 `./invariant` 同时校验两种拼写（需在 profile 用户层显式挂载）。
+
+#### 版本兼容性矩阵
+
+| DSH 宿主线 | TUI（`dsh-tui`） | Web UI | 桌面 GUI | 验证 |
+| --- | --- | --- | --- | --- |
 | `0.1.0-rc.6` | 兼容维护 | 不支持 | 不支持 | legacy 投影形状测试、类型注册夹具 |
 | `0.1.2-alpha.2` | 兼容维护 | 不支持 | 不支持 | `pnpm run test:alpha2` |
 | `0.1.7-rc.2` | 支持 | 支持 | 不适用 | 兼容 peer 区间与 `0.1.7` 宿主审计基线 |
-| `0.2.0-rc.2` | 支持 | 支持 | 支持（GUI 0.22.4 推荐内核） | GUI 契约门禁与兼容 peer 区间 |
+| `0.2.0-rc.2` | 支持 | 支持 | 支持（GUI `0.22.4` 推荐内核） | GUI 契约门禁与兼容 peer 区间 |
 | `0.2.1-rc.2` | 支持 | 支持 | 支持 | `pnpm run test:rc2`、宿主词表门禁 |
 | `0.2.2-rc.5` | 支持（`dsh-tui@0.20.2`） | 支持 | 支持 | 主测试套件、全部发布门禁、client bundle 与 GUI 契约门禁 |
-| `0.2.3-alpha.4+` | 前瞻兼容 | 前瞻兼容 | 前瞻兼容 | peer 覆盖 `^0.2.3-alpha.1`、`dsh-session-store` 回退与前瞻兼容门禁 |
+| `0.2.3-alpha.4+` | 前瞻兼容 | 前瞻兼容 | 前瞻兼容 | peer 覆盖 `^0.2.3-alpha.1`、`dsh-session-store` 回退与前瞻门禁 |
 
-说明：TUI 支持取决于 `dsh-tui` 版本的 DSH 适配器；当前 `dsh-tui` 线（如 `dsh-tui@0.20.2`）以 DSH `0.2.2-rc.5` 为主验证目标并向下兼容到 `0.1.0-rc.6`。Web UI 支持 `0.1.7-rc.2` 与 `0.2.x`（`0.2.0-rc.2` 至 `0.2.2-rc.5`，前瞻兼容 `0.2.3-alpha.4+`）客户端编队。GUI 复用 Web 入口，详见 `docs/gui-compatibility.md`。HUD 信号按日志能力出现：`request/context`、`todo/write`、`goal/change`、`plan/mode`、`team/*`、`subagent/catalog` 在 0.1.2-alpha.2 已有；`job/*` 与 `agent/inbox/spliced` 在 0.1.7+ 线出现（0.1.2-alpha.2 没有）。`总` 是任务级时间：用户回合进行中插话不会清零，回合结束且队列为空才结束任务（任务边界依赖 `agent/inbox/spliced`，0.1.7+；更早的宿主退回按回合计时）。
+<sub>HUD 信号按宿主能力自动显现：<code>request/context</code>、<code>todo/write</code>、<code>goal/change</code>、<code>plan/mode</code>、<code>team/*</code>、<code>subagent/catalog</code> 在 <code>0.1.2-alpha.2</code> 已有；<code>job/*</code> 与跨插话任务边界 <code>agent/inbox/spliced</code> 从 <code>0.1.7+</code> 出现（更早宿主自动退回按回合计时）。已知限制：每会话单状态行；DSH 无工具进度百分比事件，长工具只显示已耗时；Web/GUI 秒数本地重算；不变量伴生插件需显式插入。完整细节见 <a href="packages/activity/working-activity/README.zh.md">插件包 README</a> 与 <a href="docs/dsh-working-activity.md">docs/dsh-working-activity.md</a>。</sub>
 
-## 配置
+</details>
 
-| 键 | 类型 | 默认值 | 含义 |
-|---|---|---|---|
-| `phrases` | `boolean` | `true` | 俏皮文案池；`false` 渲染朴素标签 |
-| `publish` | `boolean` | `false` | 为日志重放消费者追加工作状态记录：`0.2.x` 上是 ignorable 的 `plugin:working-activity/status` 记录（不影响 resume），旧线降级为 legacy `activity/status` 事件；第一方界面读取投影，不需要它 |
-| `tickMs` | `number` | `500` | 状态渲染定时器开关（`0` 或 `100–5000`，步长 `50`）：设为 `0` 进入纯事件驱动模式（零定时器）；非零时在存在行接收方时按 `nextWakeAt` 精确唤醒 |
-| `publishIntervalMs` | `number` | `2000` | 稳定行最小发布间隔（500–30000） |
-| `detailLimit` | `number` | `40` | 细节最大展示长度（8–120） |
-| `customActions` | `object` | `{}` | 工具名 → 动作文案池 |
-| `narrate` | `boolean` | `true` | `⏵` 自述约定开关 |
-| `lang` | `'auto' \| 'zh' \| 'en'` | `'auto'` | 文案语言（`auto` 依次读取 `./lang` 覆盖、`DSH_TUI_LANG`、`~/.dsh-tui/lang.json`、系统 locale） |
-| `frames` | `string` | `'moon8'` | 帧预设名（供 UI 消费者读取） |
-| `mode` | `'lively' \| 'minimal'` | `'lively'` | 花哨 / 极简 |
-| `features` | `object` | `{}` | 单特性开关 |
-| `customPhrases` | `string[]` | `[]` | 追加思考短语 |
-| `showTokPerSec` | `boolean` | `false` | 流式 `~tok/s` 估算 |
-| `workRemindAt` | `number` | `0` | 累计活跃 N 小时提醒休息，0 关闭 |
-| `hud` | `boolean` | `true` | 紧凑 HUD 总开关 |
-| `contextWarnAt` | `number` | `80` | 上下文警告阈值（%） |
-| `contextDangerAt` | `number` | `95` | 上下文危险阈值（%） |
-| `debugLog` | `boolean` | `false` | 渲染行 JSON 追踪日志 |
+<details>
+<summary><b>常见问题（FAQ）</b></summary>
+<br>
 
-完整配置说明、投影契约与会话记录契约见[插件包 README](packages/activity/working-activity/README.md)。
+**模型自述（`⏵`）会影响 Prompt Cache 命中吗？**
 
-## 开发
+不会。pi `1.8+` 优先写入独立的 `event.systemPromptOptions.sections.working_activity`（按语言静态固定，不随回合变动）；DSH 版的系统提示词段同样按语言固定，KV 缓存安全。如果不希望注入任何提示词段，把 `narrate` 设为 `false` 即可彻底移除。
+
+**插件会注册工具或污染对话历史吗？**
+
+不会。两个版本从构造上保持无侵入：不注册任何工具、不往模型历史里塞多余消息。DSH 侧三个界面只消费宿主内存中的 `workingActivity` 会话投影，默认不写日志；即使手动为重放型消费端开启 `publish: true`，在 DSH `0.2.x` 上也只写入 `ignorable: true` 的 `plugin:working-activity/status` 记录，模型完全不可见，也不影响会话 resume。
+
+**怎么关闭俏皮文案、彩蛋或自述？**
+
+- **pi 版**：运行 `/activity mode minimal` 一键切极简，`/activity narrate off` 关自述，`/activity narration dim` 或 `hide` 清理聊天区里的原始 `⏵` 行；只想关某一项（比如彩虹彩蛋）用 `/activity feature rareEggs off`。
+- **DSH 版**：在 profile 的 `working-activity` 配置行里设 `mode: minimal`、`phrases: false`、`narrate: false`，或单独关闭对应 `features` 开关。
+
+**同时用 `dsh-tui` 时，上下文徽章会重复显示吗？**
+
+`dsh-tui` 已内置并自动挂载 `dsh-working-activity`（固定 `publish: false`），不用向同一 profile 重复安装本包。如果 `dsh-tui` 自身的状态栏已经展示了上下文占用，可以把 `working-activity` 配置中的 `features.context` 设为 `false`（或在 `dsh-tui` 的设置中关闭对应项），避免状态行里重复出现 `ctx XX%`。
+
+**会联网采集数据或写哪些本地文件？**
+
+零遥测、零网络请求，所有文案与状态都在本地计算。pi 版只读写 `~/.pi/agent/working-activity.json`（开启 `debugLog` 时另写上限 512KB 的 `~/.pi/agent/working-activity-debug.log`）；DSH 版仅读宿主 profile 配置与可选 `~/.dsh-tui/lang.json`（开启 `debugLog` 时写 `~/.dsh-tui/working-activity-debug.log` 或 `DSH_WORKING_ACTIVITY_DEBUG_LOG` 指定路径）。
+
+</details>
+
+## 目录
+
+| 路径 | 内容 |
+| --- | --- |
+| [`extensions/`](extensions/) | pi 版唯一源码（`extensions/index.ts`，无构建直接加载） |
+| [`tests/`](tests/) | pi 版测试套件 |
+| [`package.json`](package.json) | pi 版包清单（发布 `pi-working-activity`） |
+| [`packages/activity/working-activity/`](packages/activity/working-activity/) | DSH 版 Cordis 宿主插件与 Web 客户端 bundle（发布 `dsh-working-activity`） |
+| [`packages/activity/working-activity-alpha2-compat/`](packages/activity/working-activity-alpha2-compat/) | 隔离的 DSH `0.1.2-alpha.2` 兼容夹具 |
+| [`packages/activity/working-activity-rc2-compat/`](packages/activity/working-activity-rc2-compat/) | 隔离的 DSH `0.2.1-rc.2` 兼容夹具（peer 覆盖 `0.2.0-rc.2`） |
+| [`docs/`](docs/) | [DSH 完整文档](docs/dsh-working-activity.md)、[桌面 GUI 兼容性核查](docs/gui-compatibility.md)、[0.1.7-rc.2 宿主审计](docs/host-shape-audit-0.1.7-rc.2.md)与展示素材（`docs/assets/`） |
+| [`patches/webui-working-activity.patch`](patches/webui-working-activity.patch) | 历史 DSH `0.1.0-rc.6` Web runtime 补丁（已退役，仅留存参考） |
+
+## 本地开发与验证
+
+**pi 版**（需要 Node.js `>= 22.19.0`，对齐 PI `1.8.0`；无构建步骤，`extensions/index.ts` 即发布源码）：
+
+```sh
+npm run check       # 语法/类型检查（npm run typecheck 别名）
+npm run typecheck   # TypeScript 类型检查
+npm test            # 测试套件（全部定时器干净退出，无需 --test-force-exit）
+```
+
+**DSH 版**（主开发图钉在 DSH `0.2.2-rc.5`、Cordis `4.1.0`、Schemastery `3.19.0` 与冻结包 `@deepseek-ai/dsh-invariants@0.2.0-rc.2`，前瞻兼容 `0.2.3-alpha.4+`）：
 
 ```sh
 cd packages/activity/working-activity
 pnpm install --frozen-lockfile
-pnpm run build               # host tsc + client tsc，产物进 lib/types/
-pnpm run build:client        # 浏览器 bundle，产物 lib/client.js
-pnpm test                    # 单元 + Host 集成测试
+pnpm run build               # host tsc + client tsc -> lib/types/
+pnpm run build:client        # 浏览器 bundle -> lib/client.js
+pnpm test                    # 单元 + Host 集成测试（vitest）
 pnpm run verify:deps         # manifest 依赖与 12 项 optional peer 门禁
 pnpm run verify:lockfiles    # lockfile 一致性门禁
 pnpm run verify:host-vocabulary
 pnpm run verify:registration # split-tree 校验器注册门禁
 pnpm run verify:client-bundle
-pnpm run verify:gui          # 桌面 GUI 契约（GUI 检出不存在时跳过）
-pnpm run prepublishOnly      # 全部发布门禁
-pnpm run test:alpha2         # 0.1.2-alpha.2 兼容夹具
-pnpm run test:rc2            # 0.2.1-rc.2 兼容夹具
+pnpm run verify:gui          # 桌面 GUI 契约（GUI 检出不存在时仅跑插件自检）
+pnpm run prepublishOnly      # 一次跑完全部发布门禁
+pnpm run test:alpha2         # 隔离的 0.1.2-alpha.2 兼容夹具
+pnpm run test:rc2            # 隔离的 0.2.1-rc.2 兼容夹具
 ```
 
-主开发图钉在 DSH `0.2.2-rc.5`（Cordis `4.1.0`、Schemastery `3.19.0`；冻结包 `@deepseek-ai/dsh-invariants@0.2.0-rc.2`），前瞻兼容 `0.2.3-alpha.4+`。兼容夹具各自携带独立锁文件与已发布宿主图，避免互斥 peer 集合混装。
+## 许可证与声明
 
-## 已知限制
+- 根仓库文档与 pi 版扩展（`pi-working-activity`）：[MIT](LICENSE)。
+- DSH 插件包（`packages/activity/working-activity/`，`dsh-working-activity`）：[BSD-3-Clause](packages/activity/working-activity/LICENSE)，详见其 [`package.json`](packages/activity/working-activity/package.json)。
 
-- 单一状态行：每个会话一条，界面显示最近活跃会话。
-- 无进度百分比：DSH 没有工具进度事件，长工具只显示已耗时。
-- Web / GUI 的秒数由客户端本地重算；服务端投影只在已提交事件折叠时变化。
-- 不变量伴生插件需要显式插入注册表与伴生行，bundle patch 只挂载主行。
+<br>
 
----
-
-## 隐私与安全
-
-两个版本都不采集、不上传任何数据，无网络请求、无遥测。pi 版配置与文案只存在本地；DSH 版默认只把状态保留在宿主内存中的 `workingActivity` 投影里；`publish: true` 时写入本地会话日志：`0.2.x` 上是 ignorable 的 `plugin:working-activity/status` 记录，旧线是只记日志的 `activity/status` 事件，模型均不可见，回放忽略。
-
-## License
-
-根仓库文档与 pi 版：MIT。DSH 插件包（`packages/activity/working-activity/`）：BSD-3-Clause，见其 [`package.json`](packages/activity/working-activity/package.json) 与 [`LICENSE`](packages/activity/working-activity/LICENSE)。
+<p align="center"><sub>working-activity 是 chimney（<a href="https://github.com/ccch1mneyyy">@ccch1mneyyy</a>）维护的社区开源项目，与 DeepSeek 无关联，也不代表 DeepSeek。</sub></p>
