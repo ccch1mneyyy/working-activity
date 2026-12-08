@@ -12,15 +12,33 @@
  * is obsolete for the current host line: that package is frozen at `0.1.1-rc.2`
  * and absent from both the `0.1.7-rc.2` and `0.2.1-rc.2` client cohorts.
  *
- * {@link WorkingActivityView} is imported from the host half on purpose — one
- * definition of the wire value, so the two halves cannot drift. The import is
+ * {@link WorkingActivityView} extends the host half's wire type on purpose —
+ * one definition of the wire value, so the two halves cannot drift, while
+ * declaring optional additive client cues (`stalled`, `failed`) so the WebUI
+ * degrades cleanly against both newer and older hosts. The import is
  * TYPE-ONLY: a value import would pull host-only code (zod, node builtins) into
  * the browser bundle, which the build's purity gate rejects.
- * @module @deepseek-ai/dsh-working-activity/client/activity
+ * @module dsh-working-activity/client/activity
  */
 
 import type { SessionProjectionMap } from '@deepseek-ai/dsh-session-projection/types'
-import type { WorkingActivityView } from '../projection.js'
+import type { WorkingActivityView as HostWorkingActivityView } from '../projection.js'
+
+/** Why a live turn is temporarily stalled (waiting on approval, retry, or compaction). */
+export type WorkingActivityStallReason = 'approval' | 'retry' | 'compaction'
+
+/**
+ * Client-facing value of the `workingActivity` projection.
+ *
+ * Extends the host wire type with optional additive fields so newer cues render
+ * cleanly while remaining 100% compatible with older hosts that omit them.
+ */
+export interface WorkingActivityView extends HostWorkingActivityView {
+  /** Present when a live turn is stalled on approval, retry, or compaction. */
+  readonly stalled?: WorkingActivityStallReason
+  /** True when a settled turn or settled tool line ended in failure. */
+  readonly failed?: boolean
+}
 
 declare module '@deepseek-ai/dsh-session-projection/types' {
   interface SessionProjectionMap {
@@ -39,5 +57,3 @@ declare module '@deepseek-ai/dsh-session-projection/types' {
  */
 export const ACTIVITY_PROJECTION_KEY =
   'workingActivity' satisfies Extract<keyof SessionProjectionMap, string>
-
-export type { WorkingActivityView }

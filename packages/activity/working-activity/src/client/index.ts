@@ -23,7 +23,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { WorkingLine } from './WorkingLine.tsx'
 
 export { WorkingLine, type WorkingLineProps } from './WorkingLine.tsx'
-export type { WorkingActivityView } from './activity.ts'
+export type { WorkingActivityStallReason, WorkingActivityView } from './activity.ts'
 
 /** Required services for the dock registration. */
 export const inject = ['slots']

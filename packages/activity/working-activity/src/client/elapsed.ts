@@ -12,11 +12,11 @@
  * Safety: a segment is replaced only when it matches the shapes the host
  * emits (`总1m23s` / `total 5s` / a bare `87ms`). Any format drift on the
  * host side makes the matcher miss and the row falls back to the host's
- * (aging) text — stale, but never wrong. Settled `✓` lines carry a fixed
- * duration, not a counter, and are left alone. This module is deliberately
- * dependency-free: the host's `phrases.ts` reaches node builtins for
- * language detection, which the client bundle's purity gate rejects.
- * @module @deepseek-ai/dsh-working-activity/client/elapsed
+ * (aging) text — stale, but never wrong. Settled `✓` / `✗` tool lines carry a
+ * fixed duration, not a counter, and are left alone. This module is
+ * deliberately dependency-free: the host's `phrases.ts` reaches node builtins
+ * for language detection, which the client bundle's purity gate rejects.
+ * @module dsh-working-activity/client/elapsed
  */
 
 /** What the caller knows about the value whose line is displayed. */
@@ -31,8 +31,8 @@ export interface ElapsedTickView {
   readonly taskStartedAt?: number
   /** Wall clock the current turn began (the elapsed counter counts from it). */
   readonly turnStartedAt: number
-  /** Language the host rendered `line` in. */
-  readonly lang: 'zh' | 'en'
+  /** Language the host rendered `line` in (older hosts may omit this). */
+  readonly lang?: 'zh' | 'en'
 }
 
 /** The duration shapes the host emits: `87ms`, `5s`, `1m23s`, `4h0m`. */
@@ -58,6 +58,17 @@ function formatCounter(ms: number): string {
   return ms < 1000 ? `${Math.max(0, Math.floor(ms))}ms` : formatDuration(ms)
 }
 
+/** Pick the first finite positive timestamp anchor, or 0 if none is usable. */
+function positiveAnchor(primary: number | undefined, fallback: number): number {
+  if (primary !== undefined && Number.isFinite(primary) && primary > 0) return primary
+  return Number.isFinite(fallback) && fallback > 0 ? fallback : 0
+}
+
+/** Whether `line` represents a settled tool summary (`✓ ...` or `✗ ...`). */
+export function isSettledToolLine(line: string): boolean {
+  return line.startsWith('✓ ') || line.startsWith('✗ ')
+}
+
 /**
  * Replace the line's elapsed segment with one computed at `nowMs`.
  *
@@ -68,27 +79,30 @@ function formatCounter(ms: number): string {
  * nothing safe to replace.
  */
 export function refreshElapsedSuffix(line: string, view: ElapsedTickView, nowMs: number): string {
+  if (line === '' || !Number.isFinite(nowMs)) return line
   if (view.phase === 'idle' || view.phase === 'done') return line
-  // A settled tool's `✓ … · 887ms` is a fixed fact, not a counter.
-  if (line.startsWith('✓ ')) return line
-  // The tool counter counts from the phase's entry; with concurrent tools the
-  // host's own counter tracks the OLDEST one, so this may trail it by the
-  // overlap — a display nuance, not a wrong number.
-  const since = view.phase === 'tool'
-    ? (view.toolStartedAt ?? view.phaseStartedAt)
-    : (view.taskStartedAt ?? view.turnStartedAt)
-  if (!(since > 0)) return line
-  const elapsed = Math.max(0, nowMs - since)
-  const replacement = view.phase === 'tool'
-    ? formatCounter(elapsed)
-    : (view.lang === 'en' ? `total ${formatDuration(elapsed)}` : `总${formatDuration(elapsed)}`)
+  // A settled tool's `✓ … · 887ms` or `✗ … · 887ms` is a fixed fact, not a counter.
+  if (isSettledToolLine(line)) return line
   const segments = line.split(SEP)
   for (let i = segments.length - 1; i > 0; i--) {
     const segment = segments[i]
-    if (segment !== undefined && (DURATION.test(segment) || ELAPSED.test(segment))) {
-      segments[i] = replacement
-      return segments.join(SEP)
-    }
+    if (segment === undefined) continue
+    const isElapsed = ELAPSED.test(segment)
+    const isDuration = !isElapsed && DURATION.test(segment)
+    if (!isElapsed && !isDuration) continue
+    // A bare duration segment during `tool` tracks the displayed (oldest) tool;
+    // localized `总…` / `total …` segments track the task (or turn) clock.
+    const useToolClock = view.phase === 'tool' && isDuration
+    const since = useToolClock
+      ? positiveAnchor(view.toolStartedAt, view.phaseStartedAt)
+      : positiveAnchor(view.taskStartedAt, view.turnStartedAt)
+    if (!(since > 0)) return line
+    const elapsed = Math.max(0, nowMs - since)
+    const isEnglish = view.lang === 'en' || (view.lang === undefined && segment.startsWith('total '))
+    segments[i] = useToolClock
+      ? formatCounter(elapsed)
+      : (isEnglish ? `total ${formatDuration(elapsed)}` : `总${formatDuration(elapsed)}`)
+    return segments.join(SEP)
   }
   return line
 }

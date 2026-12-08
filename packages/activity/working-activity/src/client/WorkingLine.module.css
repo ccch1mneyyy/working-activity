@@ -1,7 +1,7 @@
-/* Working line row: one dim line with a phase-colored breathing marker and
-   the turn's tool-count badge, sized to the composer dock inset like the
-   queue strip. Mirrors the pre-slots patch's WorkingLine visuals, re-targeted
-   at the 0.2.x design tokens. */
+/* Working line row: one compact dim row with a phase-colored breathing marker
+   and the turn's tool-count badge, aligned to the composer dock above the
+   input card. Targets the DSH 0.2.x design tokens with light/dark-safe
+   fallbacks when a host omits a token. */
 
 .line {
   box-sizing: border-box;
@@ -9,58 +9,97 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  max-width: var(--dsh-composer-card-max-width);
+  min-width: 0;
+  max-width: var(--dsh-composer-card-max-width, 100%);
   margin: 0 auto;
   padding: 4px 16px 0;
-  font-family: var(--dsw-font-family);
+  font-family: var(--dsw-font-family, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
   font-size: 13px;
   line-height: 18px;
-  color: var(--dsw-alias-label-secondary);
+  color: var(--dsw-alias-label-secondary, #667085);
 }
 
 .marker {
   flex: none;
+  flex-shrink: 0;
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--dsw-alias-label-tertiary);
+  background: var(--dsw-alias-state-business-primary, #4d6bfe);
   animation: working-pulse 1.6s ease-in-out infinite;
 }
 
-/* The model's turn is done: steady marker in the brand tone, no pulse. */
+/* Waiting for the first token: gentler muted pulse (own keyframes so pulse
+   opacity cannot override the dimmed resting state). */
+.line[data-activity-phase='waiting'] .marker {
+  background: var(--dsw-alias-label-tertiary, #8a94a6);
+  animation: working-pulse-subtle 2s ease-in-out infinite;
+}
+
+/* Actively thinking / streaming: primary brand-tone pulse. */
+.line[data-activity-phase='thinking'] .marker {
+  background: var(--dsw-alias-state-business-primary, #4d6bfe);
+  animation: working-pulse 1.6s ease-in-out infinite;
+}
+
+/* A tool is executing: crisp active pulse with a subtle accent halo. */
+.line[data-activity-phase='tool'] .marker {
+  background: var(--dsw-alias-state-business-primary, #4d6bfe);
+  box-shadow: 0 0 0 2px rgba(77, 107, 254, 0.22);
+  animation: working-pulse-active 1.3s ease-in-out infinite;
+}
+
+/* Stalled on approval, rate-limit retry, or compaction: warm amber attention pulse. */
+.line[data-activity-stalled] .marker {
+  background: var(--dsw-alias-state-warning-primary, #d97706);
+  box-shadow: 0 0 0 2px rgba(217, 119, 6, 0.2);
+  animation: working-pulse-attention 1.4s ease-in-out infinite;
+}
+
+/* Waiting on the user's approval: lift line contrast subtly when the host
+   supplies a primary label token so the actionable stall is hard to miss. */
+.line[data-activity-stalled='approval'] {
+  color: var(--dsw-alias-label-primary, var(--dsw-alias-label-secondary, #667085));
+}
+
+/* The turn is done: calm steady dot, no pulse. */
 .line[data-activity-phase='done'] .marker {
-  background: var(--dsw-alias-state-business-primary);
+  background: var(--dsw-alias-state-business-primary, #4d6bfe);
+  box-shadow: none;
+  opacity: 0.72;
   animation: none;
 }
 
-/* A tool is actually executing: brand-tone pulse. */
-.line[data-activity-phase='tool'] .marker {
-  background: var(--dsw-alias-state-business-primary);
-}
-
-/* Waiting for the first token: muted pulse. */
-.line[data-activity-phase='waiting'] .marker {
-  background: var(--dsw-alias-label-tertiary);
-  opacity: 0.6;
+/* Failed turn or failed settled tool (`✗ ...`): muted danger static dot. */
+.line[data-activity-failed='true'] .marker {
+  background: var(--dsw-alias-state-error-primary, #dc4c4c);
+  box-shadow: none;
+  opacity: 0.9;
+  animation: none;
 }
 
 .text {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .tools {
   flex: none;
+  flex-shrink: 0;
   min-width: 18px;
   padding: 0 5px;
   border-radius: 9px;
   /* 0.2.x retired --dsw-alias-surface-tertiary; the RC2 neutral chip surface is
      --dsw-alias-interactive-bg-hover (ui-conversation's stopped/queued pills). */
-  background: var(--dsw-alias-interactive-bg-hover);
-  color: var(--dsw-alias-label-secondary);
+  background: var(--dsw-alias-interactive-bg-hover, rgba(127, 137, 156, 0.14));
+  color: var(--dsw-alias-label-secondary, #667085);
   font-size: 11px;
   line-height: 18px;
+  font-variant-numeric: tabular-nums;
   text-align: center;
 }
 
@@ -71,13 +110,77 @@
   }
 
   50% {
-    opacity: 0.35;
+    opacity: 0.38;
   }
 }
 
+@keyframes working-pulse-subtle {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+
+  50% {
+    opacity: 0.2;
+  }
+}
+
+@keyframes working-pulse-active {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  50% {
+    opacity: 0.5;
+    transform: scale(0.86);
+  }
+}
+
+@keyframes working-pulse-attention {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.32;
+  }
+}
 
 @media (prefers-reduced-motion: reduce) {
-  .marker {
+  .marker,
+  .line[data-activity-phase='waiting'] .marker,
+  .line[data-activity-phase='thinking'] .marker,
+  .line[data-activity-phase='tool'] .marker,
+  .line[data-activity-stalled] .marker {
     animation: none;
+    transform: none;
+  }
+
+  .line[data-activity-phase='waiting'] .marker {
+    opacity: 0.45;
+  }
+}
+
+@media (max-width: 480px) {
+  .line {
+    gap: 6px;
+    padding: 4px 10px 0;
+    font-size: 12px;
+    line-height: 17px;
+  }
+
+  .marker {
+    width: 6px;
+    height: 6px;
+  }
+
+  .tools {
+    min-width: 16px;
+    padding: 0 4px;
+    font-size: 10px;
+    line-height: 16px;
   }
 }

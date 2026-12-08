@@ -1,3 +1,4 @@
+/** @jsxRuntime automatic */
 // Working-line dock entry: one dim full-width row above the composer card
 // showing the live working-activity line — phase-colored breathing marker,
 // the host-composed status line, and the turn's tool count badge.
@@ -21,52 +22,195 @@ import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 // package's own projection-key merge, the key constant, and the view type.
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
-import { ACTIVITY_PROJECTION_KEY, type WorkingActivityView } from './activity.ts'
+import {
+  ACTIVITY_PROJECTION_KEY,
+  type WorkingActivityStallReason,
+  type WorkingActivityView,
+} from './activity.ts'
 import { refreshElapsedSuffix } from './elapsed.js'
 import css from './WorkingLine.module.css'
 
 /** Full props of the dock entry: the input-zone runtime share (session standard kit). */
 export type WorkingLineProps = PropsRuntime<'conversation.input.dock'>
 
-/** Tool-count badge copy (no locale seat: the line text itself is host-composed). */
-const TOOLS_LABEL = 'tools this turn'
+/** Active 1Hz tick state attached to a single mounted text span. */
+interface TickEntry {
+  activity: WorkingActivityView
+  readonly timer: ReturnType<typeof setInterval>
+  detached: boolean
+}
 
-/** The one live tick attachment (exactly one dock row exists at a time). */
-let tickAttachment: { readonly el: HTMLElement; readonly timer: ReturnType<typeof setInterval> } | undefined
+/** Per-element timer registry so split panes (DockKit) tick independently. */
+const tickEntries = new WeakMap<HTMLElement, TickEntry>()
+/** Connected live elements; drives the single shared `visibilitychange` listener. */
+const activeElements = new Set<HTMLElement>()
+let visibilityListenerAttached = false
+
+function isDocumentHidden(): boolean {
+  return typeof document !== 'undefined' && document.hidden === true
+}
+
+function isDisconnected(el: HTMLElement): boolean {
+  return el.isConnected === false
+}
+
+function paintElement(el: HTMLElement, activity: WorkingActivityView): void {
+  const next = refreshElapsedSuffix(activity.line, activity, Date.now())
+  if (el.textContent !== next) el.textContent = next
+  if (el.title !== next) el.title = next
+}
+
+function handleVisibilityChange(): void {
+  if (isDocumentHidden()) return
+  for (const el of [...activeElements]) {
+    const entry = tickEntries.get(el)
+    if (entry === undefined || entry.detached || isDisconnected(el)) {
+      stopTick(el)
+      continue
+    }
+    paintElement(el, entry.activity)
+  }
+}
+
+function ensureVisibilityListener(): void {
+  if (
+    visibilityListenerAttached
+    || typeof document === 'undefined'
+    || typeof document.addEventListener !== 'function'
+  ) {
+    return
+  }
+  document.addEventListener('visibilitychange', handleVisibilityChange)
+  visibilityListenerAttached = true
+}
+
+function releaseVisibilityListenerIfIdle(): void {
+  if (!visibilityListenerAttached || activeElements.size > 0) return
+  if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+    document.removeEventListener('visibilitychange', handleVisibilityChange)
+  }
+  visibilityListenerAttached = false
+}
+
+function stopTick(el: HTMLElement): void {
+  const entry = tickEntries.get(el)
+  if (entry !== undefined) {
+    clearInterval(entry.timer)
+    tickEntries.delete(el)
+  }
+  activeElements.delete(el)
+  releaseVisibilityListenerIfIdle()
+}
+
+function scheduleDetach(el: HTMLElement): void {
+  const entry = tickEntries.get(el)
+  if (entry === undefined) return
+  if (isDisconnected(el)) {
+    stopTick(el)
+    return
+  }
+  // React 18 invokes `prevRef(null)` in the mutation phase and `nextRef(el)`
+  // synchronously in the layout phase on parent re-renders (e.g. typing in the
+  // composer). Deferring teardown by a microtask lets `nextRef(el)` cancel it
+  // in place without recreating `setInterval`, while true unmounts still tear
+  // down before any interval tick fires.
+  entry.detached = true
+  const scheduled = entry
+  queueMicrotask(() => {
+    if (tickEntries.get(el) === scheduled && scheduled.detached) {
+      stopTick(el)
+    }
+  })
+}
 
 /**
- * Re-tick the elapsed counter on the mounted text node, once per second.
+ * Re-tick the elapsed counter on a mounted text node, once per second.
  *
  * The projection only pushes when a committed event folds (measured: three
  * pushes per turn), so the host-rendered `line` ages between folds — the
- * elapsed text would freeze for the length of a tool. The row therefore
- * re-ticks the ONE moving segment locally; only segments matching the host's
- * elapsed shapes are ever replaced (see ./elapsed.ts).
+ * elapsed text would freeze for the length of a tool. Each mounted row owns
+ * its own entry in `tickEntries` (safe across DockKit split panes), updates
+ * `activity` in place across parent re-renders, pauses DOM writes while the
+ * tab is hidden, and cleans up as soon as it settles or disconnects.
  *
- * Imperative on purpose, and hook-free: the component is also invoked as a
- * plain function (the bundle gate reads its tree without a renderer), and a
- * ref callback plus this module-level slot is enough — React detaches a
- * changed inline ref with `null` first, which is where the previous interval
- * dies; a settled value simply never attaches a new one.
+ * Imperative and hook-free on purpose: the bundle gate invokes `WorkingLine`
+ * as a plain function without a React renderer, and the emitted client bundle
+ * must depend only on `react/jsx-runtime`.
  */
-function attachElapsedTick(el: HTMLElement | null, activity: WorkingActivityView | undefined): void {
-  if (tickAttachment !== undefined && (el === null || tickAttachment.el !== el)) {
-    clearInterval(tickAttachment.timer)
-    tickAttachment = undefined
+function attachElapsedTick(el: HTMLElement, activity: WorkingActivityView): void {
+  if (activity.live !== true || isDisconnected(el)) {
+    const hadEntry = tickEntries.has(el)
+    stopTick(el)
+    if (hadEntry && !isDisconnected(el)) {
+      if (el.textContent !== activity.line) el.textContent = activity.line
+      if (el.title !== activity.line) el.title = activity.line
+    }
+    return
   }
-  if (el === null || activity === undefined || activity.live !== true) return
-  const paint = (): void => {
-    el.textContent = refreshElapsedSuffix(activity.line, activity, Date.now())
+
+  const existing = tickEntries.get(el)
+  if (existing !== undefined) {
+    existing.activity = activity
+    existing.detached = false
+    if (!isDocumentHidden()) paintElement(el, activity)
+    return
   }
-  paint()
-  tickAttachment = { el, timer: setInterval(paint, 1000) }
+
+  const entry: TickEntry = {
+    activity,
+    detached: false,
+    timer: setInterval(() => {
+      const current = tickEntries.get(el)
+      if (current === undefined || current !== entry || current.detached || isDisconnected(el)) {
+        if (current === entry) stopTick(el)
+        return
+      }
+      if (isDocumentHidden()) return
+      paintElement(el, current.activity)
+    }, 1000),
+  }
+  tickEntries.set(el, entry)
+  activeElements.add(el)
+  ensureVisibilityListener()
+  if (!isDocumentHidden()) paintElement(el, activity)
+}
+
+function createElapsedRef(activity: WorkingActivityView): (el: HTMLElement | null) => void {
+  let boundEl: HTMLElement | null = null
+  return (el: HTMLElement | null): void => {
+    if (el !== null) {
+      boundEl = el
+      attachElapsedTick(el, activity)
+      return
+    }
+    if (boundEl !== null) {
+      const target = boundEl
+      boundEl = null
+      scheduleDetach(target)
+    }
+  }
+}
+
+function formatToolsLabel(count: number, lang: WorkingActivityView['lang'] | undefined): string {
+  if (lang === 'zh') return `本回合 ${count} 个工具`
+  return count === 1 ? '1 tool this turn' : `${count} tools this turn`
+}
+
+function normalizeStalled(
+  stalled: WorkingActivityView['stalled'],
+): WorkingActivityStallReason | undefined {
+  return stalled === 'approval' || stalled === 'retry' || stalled === 'compaction'
+    ? stalled
+    : undefined
 }
 
 /**
  * Working-line dock entry: reads the session's latest `workingActivity`
  * projection value and renders the row, or nothing when idle/absent.
  */
-export function WorkingLine({ useProjection }: WorkingLineProps) {
+export function WorkingLine(props: WorkingLineProps) {
+  const useProjection = props?.useProjection
+  if (typeof useProjection !== 'function') return null
   // `undefined` is the uniform absence signal: the host unit is unmounted, no
   // frame carried the key for this session yet, or no session is current.
   // Rendering nothing (rather than an empty row) keeps the dock from reserving
@@ -79,13 +223,43 @@ export function WorkingLine({ useProjection }: WorkingLineProps) {
   // against the merged table; this keeps the render body checked against the
   // host's view type.
   const activity: WorkingActivityView | undefined = useProjection(ACTIVITY_PROJECTION_KEY)
-  if (activity === undefined || activity.phase === 'idle' || activity.line === '') return null
+  if (
+    activity == null
+    || activity.phase === 'idle'
+    || typeof activity.line !== 'string'
+    || activity.line === ''
+  ) {
+    return null
+  }
+  const displayLine = activity.line
+  const stalled = normalizeStalled(activity.stalled)
+  const isFailed = activity.failed === true
+    || (activity.failed !== false && displayLine.startsWith('✗ '))
+  const toolsLabel = activity.toolCount > 0
+    ? formatToolsLabel(activity.toolCount, activity.lang)
+    : undefined
   return (
-    <div className={css.line} data-activity-phase={activity.phase}>
+    <div
+      className={css.line}
+      role="status"
+      data-activity-phase={activity.phase}
+      data-activity-stalled={stalled}
+      data-activity-failed={isFailed ? 'true' : undefined}
+    >
       <span className={css.marker} aria-hidden="true" />
-      <span className={css.text} ref={el => attachElapsedTick(el, activity)}>{activity.line}</span>
+      <span
+        className={css.text}
+        title={displayLine}
+        ref={createElapsedRef(activity)}
+      >
+        {displayLine}
+      </span>
       {activity.toolCount > 0 && (
-        <span className={css.tools} title={`${activity.toolCount} ${TOOLS_LABEL}`}>
+        <span
+          className={css.tools}
+          title={toolsLabel}
+          aria-label={toolsLabel}
+        >
           {activity.toolCount}
         </span>
       )}
