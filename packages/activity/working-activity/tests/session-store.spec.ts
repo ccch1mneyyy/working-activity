@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest'
-import { resolvePluginRecordHelpers } from '../src/compat/session-store.ts'
+import { resolvePluginRecordHelpers, sessionStoreResolutionAnchors } from '../src/compat/session-store.ts'
 
 describe('resolvePluginRecordHelpers', () => {
   it('prefers primary @deepseek-ai/dsh-session exports without invoking fallback loader', () => {
@@ -54,5 +54,11 @@ describe('resolvePluginRecordHelpers', () => {
     const resolved = resolvePluginRecordHelpers({}, () => undefined)
     expect(resolved.appendPluginRecord).toBeUndefined()
     expect(resolved.pluginRecordOf).toBeUndefined()
+  })
+
+  it('includes the resolved @deepseek-ai/dsh-session package anchor for pnpm/Windows strict shims', () => {
+    const anchors = sessionStoreResolutionAnchors()
+    expect(anchors.length).toBeGreaterThanOrEqual(2)
+    expect(anchors.some(anchor => anchor.includes('dsh-session'))).toBe(true)
   })
 })

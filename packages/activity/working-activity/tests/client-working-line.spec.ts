@@ -152,12 +152,13 @@ describe('WorkingLine rendering, a11y, i18n, and semantic attributes', () => {
     expect(renderRow(activity({ phase: 'thinking', line: '' }))).toBeNull()
   })
 
-  it('renders role="status" without aria-live spam on the 1Hz text span, plus hover title', () => {
+  it('renders role="status" with aria-live="off" to avoid 1Hz screen-reader spam, plus hover title', () => {
     const view = activity({ phase: 'thinking', line: 'mulling it over · total 5s', lang: 'en' })
     const tree = renderRow(view)
     expect(tree).not.toBeNull()
     expect(tree!.type).toBe('div')
     expect(tree!.props.role).toBe('status')
+    expect(tree!.props['aria-live']).toBe('off')
     expect(tree!.props['data-activity-phase']).toBe('thinking')
     expect(tree!.props['data-activity-stalled']).toBeUndefined()
     expect(tree!.props['data-activity-failed']).toBeUndefined()
@@ -520,18 +521,68 @@ describe('client dock registration and stylesheet contracts', () => {
     const cssPath = resolve(fileURLToPath(new URL('../src/client/WorkingLine.module.css', import.meta.url)))
     const cssText = readFileSync(cssPath, 'utf8')
 
-    // Every var(--...) token must carry a fallback value.
-    const varCalls = [...cssText.matchAll(/var\((--[a-z0-9-]+)([^)]*)\)/g)]
-    expect(varCalls.length).toBeGreaterThan(0)
-    for (const match of varCalls) {
-      expect(match[2], `var(${match[1]}) must declare a fallback`).toContain(',')
+    // Balanced-parenthesis extractor: visits BOTH outer and nested `var(...)` calls.
+    const extractVarCalls = (source: string): Array<{ token: string; fallback: string | undefined }> => {
+      const calls: Array<{ token: string; fallback: string | undefined }> = []
+      let pos = 0
+      while (pos < source.length) {
+        const idx = source.indexOf('var(', pos)
+        if (idx === -1) break
+        const open = idx + 3
+        let depth = 0
+        let close = -1
+        for (let i = open; i < source.length; i += 1) {
+          const ch = source[i]
+          if (ch === '(') depth += 1
+          else if (ch === ')') {
+            depth -= 1
+            if (depth === 0) {
+              close = i
+              break
+            }
+          }
+        }
+        expect(close, `unclosed var( at offset ${idx}`).toBeGreaterThan(open)
+        const inner = source.slice(open + 1, close)
+        let innerDepth = 0
+        let commaIdx = -1
+        for (let i = 0; i < inner.length; i += 1) {
+          const ch = inner[i]
+          if (ch === '(') innerDepth += 1
+          else if (ch === ')') innerDepth -= 1
+          else if (ch === ',' && innerDepth === 0) {
+            commaIdx = i
+            break
+          }
+        }
+        const token = (commaIdx === -1 ? inner : inner.slice(0, commaIdx)).trim()
+        const fallback = commaIdx === -1 ? undefined : inner.slice(commaIdx + 1).trim()
+        calls.push({ token, fallback })
+        // Advance just past `var(` so nested `var(...)` inside the fallback is also inspected.
+        pos = open + 1
+      }
+      return calls
     }
+
+    const varCalls = extractVarCalls(cssText)
+    expect(varCalls.length).toBeGreaterThan(0)
+    for (const call of varCalls) {
+      expect(call.token, `unexpected var() token: ${call.token}`).toMatch(/^--[a-z0-9-]+$/)
+      expect(call.fallback, `var(${call.token}) must declare a non-empty fallback`).toBeTruthy()
+    }
+    // Verify nested fallback `var(--dsw-alias-label-primary, var(--dsw-alias-label-secondary, #667085))`
+    // parsed both outer and inner calls cleanly.
+    const approvalPrimary = varCalls.find(c => c.token === '--dsw-alias-label-primary')
+    expect(approvalPrimary?.fallback).toBe('var(--dsw-alias-label-secondary, #667085)')
+    expect(varCalls.some(c => c.token === '--dsw-alias-label-secondary' && c.fallback === '#667085')).toBe(true)
 
     expect(cssText).toContain('font-variant-numeric: tabular-nums')
     expect(cssText).toContain('working-pulse-subtle')
     expect(cssText).toContain("[data-activity-stalled]")
     expect(cssText).toContain("[data-activity-failed='true']")
     expect(cssText).toContain('@media (prefers-reduced-motion: reduce)')
+    // Reduced-motion waiting dim rule must NOT dim stalled amber indicators.
+    expect(cssText).toContain(".line[data-activity-phase='waiting']:not([data-activity-stalled])")
     expect(cssText).toContain('@media (max-width: 480px)')
   })
 })

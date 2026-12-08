@@ -13,6 +13,8 @@ import { createRequire } from 'node:module'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import * as dshSession from '@deepseek-ai/dsh-session'
 
+const SESSION_PACKAGE = '@deepseek-ai/dsh-session'
+const SESSION_PACKAGE_JSON = '@deepseek-ai/dsh-session/package.json'
 const SESSION_STORE_PACKAGE = '@deepseek-ai/dsh-session-store'
 
 /** Durable ignorable plugin-record writer (`dsh-session` on 0.2.0–0.2.2, `dsh-session-store` on 0.2.3+). */
@@ -27,11 +29,45 @@ export interface SessionPluginRecordExports {
   readonly pluginRecordOf?: PluginRecordReader
 }
 
-function loadSessionStoreExports(): SessionPluginRecordExports | undefined {
-  const anchors = [import.meta.url, process.argv[1]].filter(
+/**
+ * Collect resolution anchors for probing `@deepseek-ai/dsh-session-store`:
+ * this module, `process.argv[1]`, and the host's resolved
+ * `@deepseek-ai/dsh-session/package.json` (falling back to `@deepseek-ai/dsh-session`)
+ * so pnpm strict layouts and Windows shims resolve cleanly inside the host's
+ * dependency tree.
+ */
+export function sessionStoreResolutionAnchors(
+  baseAnchors: readonly (string | undefined)[] = [import.meta.url, process.argv[1]],
+): readonly string[] {
+  const anchors = new Set<string>()
+  const validBase = baseAnchors.filter(
     (anchor): anchor is string => typeof anchor === 'string' && anchor.length > 0,
   )
-  for (const anchor of anchors) {
+  for (const anchor of validBase) anchors.add(anchor)
+  for (const anchor of validBase) {
+    let req: NodeRequire
+    try {
+      req = createRequire(anchor)
+    } catch {
+      continue
+    }
+    for (const target of [SESSION_PACKAGE_JSON, SESSION_PACKAGE]) {
+      try {
+        const resolved = req.resolve(target)
+        if (resolved.length > 0) {
+          anchors.add(resolved)
+          break
+        }
+      } catch {
+        // Target not exported or unreachable from this anchor — try next.
+      }
+    }
+  }
+  return [...anchors]
+}
+
+function loadSessionStoreExports(): SessionPluginRecordExports | undefined {
+  for (const anchor of sessionStoreResolutionAnchors()) {
     try {
       const req = createRequire(anchor)
       const mod = req(SESSION_STORE_PACKAGE) as SessionPluginRecordExports | undefined

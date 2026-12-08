@@ -77,7 +77,7 @@ export interface WorkingActivityView {
   readonly detail?: string
   /** The playful phrase or `⏵` narration currently shown, when there is one. */
   readonly phrase?: string
-  /** Tools completed in the current turn. */
+  /** Tools completed in the current turn (task-level total on `done`). */
   readonly toolCount: number
   /** Wall clock the current phase began. */
   readonly phaseStartedAt: number
@@ -326,7 +326,7 @@ export function createActivityProjection(options: ActivityProjectionOptions): {
     // start instant from the rendered elapsed must agree exactly.
     const at = now()
     const tracker = trackerFor(state, live, cacheable)
-    const rendered = tracker.render(at)
+    const rendered = tracker.render(at, lang)
     const running = rendered.phase !== 'idle' && rendered.phase !== 'done'
     // Only a state with an active/completed turn has a real turnStartedAt;
     // `onAgentStatus('running')` before `turn/start` has neither `taskStartedAt`

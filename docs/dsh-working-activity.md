@@ -36,7 +36,7 @@ packages/activity/working-activity/
   src/events.ts             activity/status 事件 + plugin-record 类型合并
   src/registration.ts       旧走廊的会话事件类型注册垫片
   src/invariant.ts          可选的 dsh-invariants 伴生插件
-  src/compat/               宿主载荷形状适配（session events / stream / tool result）
+  src/compat/               宿主载荷形状适配（session events / session store / stream / tool result）
   src/client/               Web 客户端条目、WorkingLine 组件、本地耗时重算
   cordis.patch.yml          自挂载 bundle patch
 
@@ -65,8 +65,8 @@ dsh plugin --profile <profile> add dsh-working-activity
 ```yaml
 - id: working-activity
   config:
+    lang: en
     publishIntervalMs: 500
-    tickMs: 250
 ```
 
 检查组合结果：
@@ -129,7 +129,7 @@ Web 端只有一段：客户端条目随 npm 包分发（`lib/client.js`）。We
 |---|---|---|---|
 | `phrases` | `boolean` | `true` | 趣味文案池；`false` 渲染朴素功能标签 |
 | `publish` | `boolean` | `false` | 追加工作状态日志记录供日志重放型 UI 消费：`0.2.x` 上是 ignorable 的 `plugin:working-activity/status` 记录，旧线降级为 legacy `activity/status` 事件。第一方界面走投影，不需要它 |
-| `tickMs` | `number` | `500` | 状态渲染 tick 间隔（`100–5000`；设为 `0` 进入纯事件驱动模式，关闭周期定时器） |
+| `tickMs` | `number` | `500` | 宿主重绘定时器开关（`0` 关闭宿主定时器，进入纯事件驱动模式；任意正值 `100–5000` 启用基于 `nextWakeAt` 的事件驱动单次调度，无 500 ms 轮询上限） |
 | `publishIntervalMs` | `number` | `2000` | 稳定行最小发布间隔（500–30000） |
 | `detailLimit` | `number` | `40` | 展示细节最大长度（路径 / 命令 / 模式，8–120） |
 | `customActions` | `object` | `{}` | 工具名 → 动作文案池（大小写不敏感） |
@@ -202,7 +202,7 @@ interface WorkingActivityView {
   label?: string
   detail?: string
   phrase?: string
-  toolCount: number
+  toolCount: number        // 本回合已完成工具数（done 阶段为任务级总数）
   phaseStartedAt: number
   toolStartedAt?: number   // 当前展示的（最旧）工具开始时刻
   taskStartedAt?: number   // 当前任务开始时刻（跨用户插话）
@@ -235,7 +235,7 @@ interface WorkingActivityView {
   label?: string
   detail?: string
   phrase?: string
-  toolCount: number
+  toolCount: number        // 本回合已完成工具数（done 阶段为任务级总数）
   turnElapsedMs: number
   phaseStartedAt: number
 }

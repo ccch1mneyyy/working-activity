@@ -95,7 +95,7 @@ dsh plugin --profile <profile> add dsh-working-activity
 ```yaml
 - id: working-activity
   config:
-    tickMs: 250
+    lang: en
     publishIntervalMs: 500
 ```
 
@@ -174,7 +174,7 @@ GUI 侧的要求与 Web UI 相同：组合上文三个 boot row，并让 shell �
 |---|---|---|---|
 | `phrases` | `boolean` | `true` | 俏皮文案池。`false` 渲染朴素功能标签；`mode: minimal` 会在未显式设置时关闭它。 |
 | `publish` | `boolean` | `false` | 为会话日志重放型消费者追加只记日志的工作状态记录。DSH `0.2.x` 上是 ignorable 记录（`plugin:working-activity/status`），不影响 resume；旧走廊降级为 legacy `activity/status` 事件。第一方界面读取投影，不需要它。见[会话记录契约](#会话记录契约)。 |
-| `tickMs` | `number` | `500` | 状态渲染 tick，单位 ms（`100–5000`，步长 `50`；设为 `0` 进入纯事件驱动模式，关闭周期定时器）。非零时，活跃相位按自身调度唤醒并受该值上限约束。 |
+| `tickMs` | `number` | `500` | 宿主重绘定时器开关（`0` 关闭宿主定时器，进入纯事件驱动模式；任意正值 `100–5000` 步长 `50` 启用基于 `nextWakeAt` 的事件驱动单次调度，无 500 ms 人为轮询上限）。 |
 | `publishIntervalMs` | `number` | `2000` | 状态行稳定时两次发布事件的最小间隔（500–30000，步长 500）。 |
 | `detailLimit` | `number` | `40` | 路径、命令与模式等细节的最大展示长度（8–120）。 |
 | `customActions` | `object` | `{}` | 工具名 → 动作文案池，大小写不敏感匹配。示例：`{"my_deploy": ["部署一下", "上线中"]}`。 |
@@ -226,7 +226,7 @@ interface WorkingActivityView {
   label?: string          // 当前工具动作或阶段标签
   detail?: string         // 路径 / 命令 / 模式片段
   phrase?: string         // 当前俏皮文案或 ⏵ 自述
-  toolCount: number       // 本回合已完成的工具数
+  toolCount: number       // 本回合已完成的工具数（done 阶段为任务级总数）
   phaseStartedAt: number  // 当前相位开始的 epoch 毫秒
   toolStartedAt?: number  // 当前展示的（最旧）工具开始的 epoch 毫秒
   taskStartedAt?: number  // 当前任务开始的 epoch 毫秒（跨用户插话）
@@ -265,7 +265,7 @@ const activity = useProjection('workingActivity')
   label?: string          // 当前工作标签（工具动作 / 阶段）
   detail?: string         // 路径 / 命令 / 模式片段
   phrase?: string         // 当前俏皮文案
-  toolCount: number       // 本回合已完成的工具数
+  toolCount: number       // 本回合已完成的工具数（done 阶段为任务级总数）
   turnElapsedMs: number   // 距回合开始的毫秒数
   phaseStartedAt: number  // 相位开始的 epoch 毫秒（动画锚点）
 }
@@ -321,6 +321,7 @@ src/
   invariant.ts             可选的 dsh-invariants 伴生插件
   compat/
     session-events.ts      持久 SessionEvent → ActivityEvent
+    session-store.ts       appendPluginRecord / pluginRecordOf 查找（0.2.0–0.2.3+）
     assistant-stream.ts    实时 agent/assistant-stream 帧 → ActivityEvent
     tool-result.ts         tool/result 的 call id 与失败读取
   client/

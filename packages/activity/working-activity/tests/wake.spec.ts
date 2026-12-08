@@ -143,6 +143,32 @@ describe('nextWakeAt: windows that close before the next second', () => {
     // Settled tool lingers until 1_000_300 + 2500 = 1_002_800, before next whole second 1_003_000.
     expect(clock.tracker.nextWakeAt(1_002_100)).toBe(1_002_800)
   })
+
+  it('never returns nowMs (delayMs = 0 spin) at exact narration or tok/s expiry boundaries', () => {
+    // Exact narration expiry boundary (NARRATE_GRACE_MS = 5000ms)
+    const narrationClock = trackerAt(LIVE, 1_000_000)
+    narrationClock.tracker.onEvent({ kind: 'turn-start', at: 1_000_000 })
+    narrationClock.tracker.onEvent({ kind: 'stream-delta', at: 1_000_300, stream: 'text', text: '⏵ 修样式' })
+    const narrationWakeAt = narrationClock.tracker.nextWakeAt(1_005_100)
+    expect(narrationWakeAt).toBe(1_005_300)
+    // At exact expiry (nowMs === wakeAt), narration is expired and nextWakeAt must strictly advance.
+    expect(narrationClock.tracker.render(narrationWakeAt!).line).not.toContain('⏵ 修样式')
+    const afterNarration = narrationClock.tracker.nextWakeAt(narrationWakeAt!)
+    expect(afterNarration).toBeDefined()
+    expect(afterNarration!).toBeGreaterThan(narrationWakeAt!)
+
+    // Exact tok/s expiry boundary (TPS_WINDOW_MS = 3500ms)
+    const tpsClock = trackerAt({ ...LIVE, showTokPerSec: true }, 1_000_000)
+    tpsClock.tracker.onEvent({ kind: 'turn-start', at: 1_000_000 })
+    tpsClock.tracker.onEvent({ kind: 'stream-delta', at: 1_000_300, stream: 'text', text: '中文中文中文' })
+    const tpsWakeAt = tpsClock.tracker.nextWakeAt(1_003_600)
+    expect(tpsWakeAt).toBe(1_003_800)
+    // At exact expiry (nowMs === wakeAt), tok/s prefix is expired and nextWakeAt must strictly advance.
+    expect(tpsClock.tracker.render(tpsWakeAt!).line).not.toMatch(/tok\/s/)
+    const afterTps = tpsClock.tracker.nextWakeAt(tpsWakeAt!)
+    expect(afterTps).toBeDefined()
+    expect(afterTps!).toBeGreaterThan(tpsWakeAt!)
+  })
 })
 
 describe('nextWakeAt: the phrase rotation participates', () => {

@@ -60,7 +60,11 @@ export type Config = {
    *  keep this off there unless the consumer supports it. The live status line
    *  (TUI slot / Web projection) is unaffected by this flag. */
   publish?: boolean
-  /** Status render tick interval in ms (0 = event-only mode, disabling timers). */
+  /**
+   * Host redraw timer control: `0` disables the host timer for event-only mode;
+   * any positive `100..5000` value enables the event-driven `nextWakeAt`
+   * one-shot scheduler without an artificial 500 ms polling cap.
+   */
   tickMs?: number
   /** Minimum interval in ms between published events while the line is stable. */
   publishIntervalMs?: number
@@ -645,13 +649,13 @@ export function apply(ctx: Context, config: Config = {}): void {
   // No interval: each session's next redraw is armed from its own tracker
   // (`nextWakeAt`), so idle and settled lines hold no timer at all. The effect
   // disposer stops every pending wake-up and drops retained references on unload.
+  // Projection handle teardown stays exclusively in `projectionCtx.effect` so
+  // Cordis's reverse-order fiber disposal never clears `projectionHandle` before
+  // `handle.dispose()` runs.
   ctx.effect(() => () => {
     for (const runtime of runtimes.values()) stopTimer(runtime)
     runtimes.clear()
     slotSession = undefined
     promptHandle?.set(undefined)
-    projectionHandle = undefined
-    projectionService = undefined
-    awaitingProjectionHandle = false
   }, 'working-activity session timers')
 }

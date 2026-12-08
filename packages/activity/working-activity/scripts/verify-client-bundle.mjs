@@ -294,9 +294,8 @@ const element = readWith(liveZh)
 assert.ok(element !== null && typeof element === 'object', 'a live value must render an element')
 assert.equal(element.type, 'div', 'the row must stay a single div')
 assert.equal(element.props['data-activity-phase'], 'tool', 'the phase must drive the CSS hook')
-if ('role' in element.props) {
-  assert.equal(element.props.role, 'status', 'when role is set on the row it must be "status"')
-}
+assert.equal(element.props.role, 'status', 'the row must expose role="status"')
+assert.equal(element.props['aria-live'], 'off', 'the row must set aria-live="off" to avoid 1Hz screen-reader spam')
 assert.equal(typeof element.props.className, 'string', 'the row must carry its CSS-module class')
 const children = element.props.children
 assert.ok(Array.isArray(children), 'the row must render its marker, text, and badge as children')
@@ -305,19 +304,23 @@ assert.equal(children[0]?.props['aria-hidden'], 'true', 'the marker must stay hi
 assert.equal(children[1]?.props.children, liveZh.line, "the second child must render the host's line verbatim")
 assert.equal(children[2]?.props.children, 2, 'a positive tool count must render the badge')
 const zhTitle = children[2]?.props.title
-assert.ok(
-  zhTitle === '本回合 2 个工具' || zhTitle === '2 tools this turn',
-  `unexpected Chinese tool badge tooltip: ${JSON.stringify(zhTitle)}`,
+assert.equal(
+  zhTitle,
+  '本回合 2 个工具',
+  'Chinese tool badge tooltip must be strictly localized to "本回合 2 个工具"',
+)
+assert.equal(
+  children[2]?.props['aria-label'],
+  '本回合 2 个工具',
+  'Chinese tool badge aria-label must match its localized tooltip',
 )
 
 // English badge tooltip contract (singular + plural)
 const liveEn = { ...liveZh, line: 'Running npm test · 12s', lang: 'en' }
 const enEl = readWith(liveEn)
 assert.equal(enEl?.props.children[2]?.props.title, '2 tools this turn', 'English plural badge tooltip must stay "2 tools this turn"')
-if (zhTitle === '本回合 2 个工具') {
-  const enSingle = readWith({ ...liveEn, toolCount: 1 })
-  assert.equal(enSingle?.props.children[2]?.props.title, '1 tool this turn', 'English singular badge tooltip must be "1 tool this turn"')
-}
+const enSingle = readWith({ ...liveEn, toolCount: 1 })
+assert.equal(enSingle?.props.children[2]?.props.title, '1 tool this turn', 'English singular badge tooltip must be "1 tool this turn"')
 
 const quiet = readWith({ ...liveZh, toolCount: 0 })
 assert.ok(!quiet.props.children[2], 'a zero tool count must not render the badge')

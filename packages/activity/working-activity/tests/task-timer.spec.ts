@@ -131,4 +131,25 @@ describe('task elapsed', () => {
     expect(rendered.taskStartedAt).toBeUndefined()
     expect(rendered.line).not.toContain('总0s')
   })
+
+  it('does not double-count a closed task in workReminderAt before the next turn starts', () => {
+    let now = START
+    const state = new ActivityTracker(
+      { phrases: true, detailLimit: 40, showIdle: false, workRemindAt: 1 },
+      () => now,
+    )
+    // Run a 30-minute turn that closes via agent-status: idle (no turn-end),
+    // folding 30m into cumulativeActiveMs while moving phase back to idle.
+    state.onEvent({ kind: 'turn-start', at: now })
+    now += 30 * 60_000
+    state.onEvent({ kind: 'agent-status', at: now, status: 'idle' })
+    // Agent resumes running BEFORE the next turn/start arrives: taskClosed is
+    // still true and cumulativeActiveMs already holds the 30m task, so
+    // workReminderAt must NOT add taskElapsedMs() a second time (which would
+    // fake 60m = 1h and trigger a bogus work reminder).
+    state.onEvent({ kind: 'agent-status', at: now + 100, status: 'running' })
+    const rendered = state.render(now + 100)
+    expect(rendered.phase).toBe('waiting')
+    expect(rendered.line).not.toContain('已连续工作')
+  })
 })

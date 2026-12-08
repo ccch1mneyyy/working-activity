@@ -159,7 +159,7 @@
     transform: none;
   }
 
-  .line[data-activity-phase='waiting'] .marker {
+  .line[data-activity-phase='waiting']:not([data-activity-stalled]):not([data-activity-failed='true']) .marker {
     opacity: 0.45;
   }
 }

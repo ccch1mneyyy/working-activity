@@ -47,10 +47,10 @@ Tauri (React 19 宿主 UI)
 
 working-activity 的接入件：
 
-- `dsh.client`：`packages/activity/working-activity/package.json:73-85`（`platform: "web"`、inject conversation/renderer/session）。
+- `dsh.client`：`packages/activity/working-activity/package.json:83-95`（`platform: "web"`、inject conversation/renderer/session）。
 - bundle 入口：`exports["./client"] → lib/client.js`（`package.json:13-16`）、closure-factory 外壳（`lib/client.js:1-7`）。
 - 宿主装配：`dsh.bundle.patch` + `cordis.patch.yml:17-19` 的 `insert: working-activity`。
-- 客户端注册：`src/client/index.ts:29,36-43`；组件读投影：`src/client/WorkingLine.tsx:81`。
+- 客户端注册：`src/client/index.ts:29,36-44`；组件读投影：`src/client/WorkingLine.tsx:225`。
 
 ## 3. 逐项核对
 
@@ -58,7 +58,7 @@ working-activity 的接入件：
 
 `platform: "web"` 是 GUI 内核唯一会消费的 platform；`inject` 3 个包都是当前 `dsh-web-app` 组合里真实存在的 boot row（不是 seed-only 的 `ui-slots`）：
 
-- 声明：`packages/activity/working-activity/package.json:77-84`。
+- 声明：`packages/activity/working-activity/package.json:87-94`。
 - 内核侧对应行：conversation / renderer / session 在 `dsh-web-app/cordis.patch.yml` 中分别注册为 Loader 条目（0.2.1-rc.2：`:327` / `:270` / `:273`；0.2.0-rc.2：`:309` / `:252` / `:255`）。
 - 每个 inject 包自身 `dsh.client.platform = "web"`（脚本会逐核核对；`@deepseek-ai/dsh-client-ui-slots` 在 0.2.x 已不发布为包，只是模块表 seed，不能写进 `inject`——这也是当前声明只列三个包的原因）。
 
@@ -73,15 +73,15 @@ working-activity 的 client bundle 实际只 `require("react/jsx-runtime")`（`l
 | `0.2.0-rc.2` | 同上，去掉 `zod` / `@tanstack/react-virtual` 两项 | `index-5SrrfWpU.js`，`function rM(){return{react:...}}` |
 | `0.2.3-alpha.4+`（前瞻） | React（`^19.3.1`）拆出至可替换的 `immediately: true` boot row `@deepseek-ai/dsh-client-ui-react`；`dsh-client-ui-slots` / `ui-primitives` / `ui-dockkit` 升为 `immediately: true` web boot row | `verify-client-bundle.mjs` 与 `verify-gui-contract.mjs` 均已做前瞻兼容 |
 
-- 构建侧的 external 表已与 RC2 模块表对齐：`packages/activity/working-activity/tsdown.config.ts:27-46`。
-- 0.1.x 的 `dsh-client-web-react`、`dsh-client-ui-attachment`、`dsh-client-schema-form` 已从 0.2.x 模块表消失；当前配置已移除它们（`tsdown.config.ts:27-33` 的注释记录了这次漂移）。
+- 构建侧的 external 表已与 RC2 模块表对齐：`packages/activity/working-activity/tsdown.config.ts:24-53`。
+- 0.1.x 的 `dsh-client-web-react`、`dsh-client-ui-attachment`、`dsh-client-schema-form` 已从 0.2.x 模块表消失；当前配置已移除它们（`tsdown.config.ts:27-32` 的注释记录了这次漂移）。
 - 现有 bundle 门禁还会在加载器 stub 下求值并校验 slot 注册形状：`node scripts/verify-client-bundle.mjs`（`scripts/verify-client-bundle.mjs`，当前输出 OK）。
 
 ### 3.3 React：两个 React 不要混淆
 
 - **插件运行所在的 React 是内核 Web shell 的 React 18.3.1**：两份内核产物都带 `version:"18.3.1"`（0.2.1-rc.2 `index-CN7NIWNw.js`；0.2.0-rc.2 `index-5SrrfWpU.js`）。`react` / `react/jsx-runtime` 是 seed word，插件 bundle 不能内联自己的 React。
 - **GUI 宿主的 React 19.2.8 不进入 iframe**：它只渲染 Tauri 外壳（导航、设置、插件管理等），与 `frame-src http://127.0.0.1:*` 的内核文档是不同文档/不同 React 树（`deepseek-harness-desktop/src-tauri/tauri.conf.json` 的 CSP；iframe 来源见 §2）。GUI 与 iframe 之间只有 postMessage 桥。
-- 本包 peer 同时覆盖两条线：`"react": "^18.2.0 || ^19.0.0"`（`packages/activity/working-activity/package.json:98`）。覆盖 18.3.1 是运行时正确性要求；覆盖 19 是防止 GUI 侧/宿主 profile 解析出冲突 React 副本（GUI 宿主声明 React 19），两者都由脚本硬断言。
+- 本包 peer 同时覆盖两条线：`"react": "^18.2.0 || ^19.0.0"`（`packages/activity/working-activity/package.json:108`）。覆盖 18.3.1 是运行时正确性要求；覆盖 19 是防止 GUI 侧/宿主 profile 解析出冲突 React 副本（GUI 宿主声明 React 19），两者都由脚本硬断言。
 - 结论：GUI 的 React 19 **不要求**插件改 client 代码；插件也不应该把 React 升到 19 dev 依赖去“迎合”宿主，运行期 seed 仍是内核的 18.3.1。
 
 ### 3.4 CSS Modules 注入：bundle 自带，内核不拦
@@ -98,9 +98,9 @@ working-activity 的 client bundle 实际只 `require("react/jsx-runtime")`（`l
   - 0.2.1-rc.2 `:295-300`：`kind: 'list'`、`scope: 'session'`、`owner: InputZone`。
   - 0.2.0-rc.2 `:214-219`：同上。
 - `InputZone` 只提供 `{session, input}` 给 owner；`useProjection` 来自 session 标准 kit（`dsh-client-ui-session/lib/types/client/index.d.ts`，0.2.1-rc.2 `:86`/`:96`，0.2.0-rc.2 `:83`/`:91`），因此组件解构 `useProjection` 是合法契约，不是私有 transport。
-- 插件注册形状：`src/client/index.ts:36-43`（`id: activity`、`order: 15`、`registrant: dsh-working-activity`，`inject: ['slots']` 于 `:29`）。
+- 插件注册形状：`src/client/index.ts:36-44`（`id: activity`、`order: 15`、`registrant: dsh-working-activity`，`inject: ['slots']` 于 `:29`）。
 - 共存性：`conversation.input.dock` 是 list 型槽。官方条目 `todo` order 0、`goal` order 10、`queue` order 20（内核 `dsh-client-ui-conversation/lib/client.js:17205-17208`、`dsh-client-ui-goal/lib/client.js:604-607`、`ui-conversation/lib/client.js:19300-19305`）；GUI 自带条目为负 order（`dsh-tauri-experimental` running-chip `-30`、`dsh-tauri-worktree` mode-select `-20` / surface `-10`：`packages/dsh-tauri-experimental/src/client/constants/index.ts:15-18`、`packages/dsh-tauri-worktree/src/client/constants/index.ts:5,8,10`）。id 与 order 均不冲突，working line 稳定落在 goal 与 queue 之间。
-- 槽位是 session-scoped：只在有当前会话时渲染，插件组件在 `activity === undefined / idle / line === ''` 时返回 `null`（`src/client/WorkingLine.tsx:69-88`），不会在空白会话里占位。
+- 槽位是 session-scoped：只在有当前会话时渲染，插件组件在 `activity === undefined / idle / line === ''` 时返回 `null`（`src/client/WorkingLine.tsx:212-233`），不会在空白会话里占位。
 
 ### 3.6 宿主装配与 GUI 启动期补丁
 
@@ -233,7 +233,7 @@ DSH_CORE_ROOT=~/.dsh-runtime/npm/lib/node_modules/@deepseek-ai/dsh \
 | 模块表是内冻结 seed 表，解析失败即抛错 | 内核 `dsh-client-modules/README.md:48-50,70-72` |
 | GUI 插件使用同一 `dsh.client` 管线 | `deepseek-harness-desktop/packages/dsh-tauri-worktree/package.json:36-45`；`packages/dsh-tauri-ui/package.json:39-48` |
 | GUI loader 外壳与 externals 与插件一致 | `deepseek-harness-desktop/packages/dsh-tauri-tsdown/src/index.ts:33,41-48,53-60` |
-| 插件声明 `platform: web` / inject / exports | `packages/activity/working-activity/package.json:13-16,73-85` |
+| 插件声明 `platform: web` / inject / exports | `packages/activity/working-activity/package.json:13-16,83-95` |
 | 插件 bundle 只 require `react/jsx-runtime` | `packages/activity/working-activity/lib/client.js:1-7` |
 | bundle patch 挂载宿主行 | `packages/activity/working-activity/cordis.patch.yml:17-19` |
 | 两份内核模块表 | `~/.dsh-runtime/.../dsh-web-frontend/dist/assets/index-CN7NIWNw.js`（`function SZ()`）；`~/.dsh-runtime/backups/dsh-0.2.0-rc.2/node_modules/@deepseek-ai/dsh-web-frontend/dist/assets/index-5SrrfWpU.js`（`function rM()`） |
@@ -243,10 +243,10 @@ DSH_CORE_ROOT=~/.dsh-runtime/npm/lib/node_modules/@deepseek-ai/dsh \
 | `useProjection` 标准 kit | 内核 `dsh-client-ui-session/lib/types/client/index.d.ts`：0.2.1-rc.2 `:86,96`；0.2.0-rc.2 `:83,91` |
 | 官方 dock order（todo 0 / goal 10 / queue 20） | 内核 `dsh-client-ui-conversation/lib/client.js:17205-17208,19300-19305`；`dsh-client-ui-goal/lib/client.js:604-607` |
 | GUI dock order（-30 / -20 / -10） | `deepseek-harness-desktop/packages/dsh-tauri-experimental/src/client/constants/index.ts:15-18`；`packages/dsh-tauri-worktree/src/client/constants/index.ts:5,8,10` |
-| 插件 dock 注册 | `packages/activity/working-activity/src/client/index.ts:29,36-43`；`src/client/WorkingLine.tsx:81` |
-| CSS Modules 注入 | `packages/activity/working-activity/tsdown.config.ts:115-145`（`:137-141` 注入 style） |
+| 插件 dock 注册 | `packages/activity/working-activity/src/client/index.ts:29,36-44`；`src/client/WorkingLine.tsx:225` |
+| CSS Modules 注入 | `packages/activity/working-activity/tsdown.config.ts:112-146`（`:137-141` 注入 style） |
 | 内核 peer 门禁 | 内核 `dsh-app-boot/lib/index.js:277-300,311-328,1025,2327` |
-| 当前 peer 区间通过 GUI 推荐基线 | `packages/activity/working-activity/package.json:86-98`；`node scripts/verify-gui-contract.mjs --strict-baseline` 输出 `gui.baseline.gate: … admitted` |
+| 当前 peer 区间通过 GUI 推荐基线 | `packages/activity/working-activity/package.json:96-109`；`node scripts/verify-gui-contract.mjs --strict-baseline` 输出 `gui.baseline.gate: … admitted` |
 | GUI 安装走核心 CLI + 预检只看 DSH 家族 peer | `deepseek-harness-desktop/src-tauri/src/service/plugin/install/single.rs:140`；`src-tauri/src/service/plugin/compat.rs:28,53-72,153-166` |
 | GUI 启动期补丁面 | `deepseek-harness-desktop/src-tauri/src/service/patch/mod.rs:36-39`；`composer.rs:1-39` |
 | GUI profile 名 | `deepseek-harness-desktop/src-tauri/src/service/profile/mod.rs:53` |

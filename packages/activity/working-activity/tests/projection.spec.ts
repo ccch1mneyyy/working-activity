@@ -261,16 +261,91 @@ describe('projection folding', () => {
     expect(value.line).toContain('总5s')
   })
 
-  it('carries the language through to the client', () => {
+  it('carries the language through to both view.lang and rendered view.line even when global langNow() differs', () => {
+    // beforeEach pins global setLangOverride('zh'); a projection configured with
+    // `lang: () => 'en'` must render English copy rather than leaking Chinese.
     let current = START
     const projection = createActivityProjection({
       trackerConfig: CONFIG,
       now: () => current,
       lang: () => 'en',
     })
-    const state = projection.apply(projection.init(), event('turn/start', current, { turn: 1 }))
+    let state = projection.apply(projection.init(), event('turn/start', current, { turn: 1 }))
     current += 10
-    expect((projection.view(state) as WorkingActivityView).lang).toBe('en')
+    const waitingView = projection.view(state) as WorkingActivityView
+    expect(waitingView.lang).toBe('en')
+    expect(waitingView.line).toContain('total 0s')
+    expect(EN_WAITING_PHRASES).toContain(waitingView.phrase)
+
+    // Tool + HUD + done phases must also match `options.lang()` = 'en'.
+    current += 1_000
+    state = projection.apply(state, event('todo/write', current, {
+      todos: [{ id: '1', content: 'fix', status: 'in_progress' }],
+    }))
+    state = projection.apply(state, event('tool/call', current, {
+      turn: 1, step: 1, callId: 'c1', name: 'bash', arguments: '{"command":"npm test"}',
+    }))
+    const toolView = projection.view(state) as WorkingActivityView
+    expect(toolView.lang).toBe('en')
+    expect(toolView.line).toContain('0/1 todo')
+    expect(toolView.line).not.toContain('待办')
+    expect(toolView.label).not.toMatch(/[\u4e00-\u9fff]/)
+
+    current += 500
+    state = projection.apply(state, event('tool/result', current, {
+      turn: 1, step: 1,
+      message: {
+        role: 'tool', id: 'm1', source: { kind: 'tool', callId: 'c1' },
+        toolCallId: 'c1', content: [{ type: 'text', text: 'ok' }], isError: false,
+      },
+    }))
+    state = projection.apply(state, event('turn/end', current, { turn: 1, reason: { kind: 'completed' } }))
+    current += 4_000
+    const doneView = projection.view(state) as WorkingActivityView
+    expect(doneView.lang).toBe('en')
+    expect(doneView.line).toContain('1 tool')
+    expect(doneView.line).toContain('total 1s')
+    expect(doneView.line).not.toMatch(/[\u4e00-\u9fff]/)
+  })
+
+  it('durable historical replay stamps event.at instead of wall-clock Date.now() for pending quips and agent-status', () => {
+    // Wall clock is 1 hour AFTER the historical events being replayed into projection.apply().
+    const historicalAt = START
+    const wallClockNow = START + 3_600_000
+    let current = wallClockNow
+    const projection = createActivityProjection({
+      trackerConfig: CONFIG,
+      now: () => current,
+      lang: () => 'zh',
+    })
+
+    // Replay an hour-old session containing model switch, compaction, and an interrupted turn.
+    let state = projection.init()
+    state = projection.apply(state, event('model/selection', historicalAt + 100, { model: 'deepseek-chat' }))
+    state = projection.apply(state, event('turn/start', historicalAt + 200, { turn: 1 }))
+    state = projection.apply(state, event('user/message', historicalAt + 300, {
+      message: { role: 'user', source: { kind: 'compact-checkpoint' }, content: [] },
+    }))
+    state = projection.apply(state, event('compaction/end', historicalAt + 400, {}))
+    state = projection.apply(state, event('turn/end', historicalAt + 500, {
+      turn: 1, reason: { kind: 'aborted' },
+    }))
+
+    // Now start a live turn at current wall-clock time (1 hour later): none of the
+    // historical 6s quips (model / compact / interrupt) may resurrect as live phrases!
+    state = projection.apply(state, event('turn/start', wallClockNow, { turn: 2 }))
+    const liveView = projection.view(state) as WorkingActivityView
+    expect(liveView.phase).toBe('waiting')
+    expect(WAITING_PHRASES).toContain(liveView.phrase)
+
+    // Verify `agent-status` event also uses event.at (not wall-clock this.now()) on replay.
+    const tracker = new ActivityTracker(CONFIG, () => wallClockNow)
+    tracker.onEvent({ kind: 'agent-status', at: historicalAt + 1_000, status: 'running' })
+    expect(tracker.render(historicalAt + 2_000).phaseStartedAt).toBe(historicalAt + 1_000)
+    tracker.onEvent({ kind: 'turn-start', at: historicalAt + 2_000 })
+    tracker.onEvent({ kind: 'agent-status', at: historicalAt + 5_000, status: 'idle' })
+    // Task closed at event.at (3s duration), NOT wallClockNow (1h duration).
+    expect(tracker.render(wallClockNow).taskElapsedMs).toBe(3_000)
   })
 
   it('survives a persisted checkpoint round trip', () => {

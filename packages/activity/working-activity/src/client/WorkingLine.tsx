@@ -242,6 +242,7 @@ export function WorkingLine(props: WorkingLineProps) {
     <div
       className={css.line}
       role="status"
+      aria-live="off"
       data-activity-phase={activity.phase}
       data-activity-stalled={stalled}
       data-activity-failed={isFailed ? 'true' : undefined}

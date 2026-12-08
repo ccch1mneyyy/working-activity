@@ -95,7 +95,7 @@ To change a value, override the row's config **by id** in the profile's user lay
 ```yaml
 - id: working-activity
   config:
-    tickMs: 250
+    lang: en
     publishIntervalMs: 500
 ```
 
@@ -174,7 +174,7 @@ All keys are optional; the schema defaults below apply. Override them on the `wo
 |---|---|---|---|
 | `phrases` | `boolean` | `true` | Playful copy pool. `false` renders plain functional labels. `mode: minimal` turns it off unless set explicitly. |
 | `publish` | `boolean` | `false` | Append a log-only working-activity record for consumers that replay the session log. On DSH `0.2.x` the record is ignorable (`plugin:working-activity/status`) and does not affect resume; older corridors fall back to the legacy `activity/status` event. The first-party surfaces read the projection and do not need it. See [Session-record contract](#session-record-contract). |
-| `tickMs` | `number` | `500` | Status render tick, in ms (`100–5000`, step `50`, or `0` for event-only mode with periodic timers disabled). Live phases wake on their own schedule, capped by this value when non-zero. |
+| `tickMs` | `number` | `500` | Host redraw timer toggle (`0` disables the host timer for event-only mode; any positive `100–5000` value, step `50`, enables the event-driven `nextWakeAt` one-shot scheduler without an artificial 500 ms polling cap). |
 | `publishIntervalMs` | `number` | `2000` | Minimum interval between published events while the line is stable (500–30000, step 500). |
 | `detailLimit` | `number` | `40` | Maximum displayed detail length for paths, commands, and patterns (8–120). |
 | `customActions` | `object` | `{}` | Tool-name → action-copy pools, matched case-insensitively. Example: `{"my_deploy": ["部署一下", "上线中"]}`. |
@@ -226,7 +226,7 @@ interface WorkingActivityView {
   label?: string          // current tool action or stage label
   detail?: string         // path / command / pattern fragment
   phrase?: string         // current playful phrase or ⏵ narration
-  toolCount: number       // tools completed this turn
+  toolCount: number       // tools completed this turn (task-level total on done)
   phaseStartedAt: number  // epoch ms the current phase began
   toolStartedAt?: number  // epoch ms the displayed (oldest) tool started
   taskStartedAt?: number  // epoch ms the current task began (spans interjections)
@@ -265,7 +265,7 @@ The payload is identical for both spellings:
   label?: string          // current work label (tool action / stage)
   detail?: string         // path / command / pattern fragment
   phrase?: string         // current playful phrase
-  toolCount: number       // tools completed this turn
+  toolCount: number       // tools completed this turn (task-level total on done)
   turnElapsedMs: number   // ms since turn start
   phaseStartedAt: number  // epoch ms the phase started (animation anchor)
 }
@@ -321,6 +321,7 @@ src/
   invariant.ts             optional dsh-invariants companion
   compat/
     session-events.ts      durable SessionEvent → ActivityEvent
+    session-store.ts       appendPluginRecord / pluginRecordOf lookup (0.2.0–0.2.3+)
     assistant-stream.ts    live agent/assistant-stream frame → ActivityEvent
     tool-result.ts         tool/result call-id and failure readers
   client/

@@ -72,6 +72,8 @@ export type I18nParams = Record<string, string | number>
 
 /** Explicit pin set by plugin config or tests; `auto` restores the chain. */
 let override: Lang | 'auto' = 'auto'
+/** Synchronous render-scoped language override (see {@link withLang}). */
+let scopedLang: Lang | undefined
 
 /** Force (or release) the active language; `auto` re-enables the chain. */
 export function setLangOverride(lang: Lang | 'auto'): void {
@@ -81,8 +83,24 @@ export function setLangOverride(lang: Lang | 'auto'): void {
   invalidateLangCache()
 }
 
+/**
+ * Run `fn` synchronously with `lang` active for `langNow()`, `t()`, and phrase
+ * helpers without modifying the process-wide `setLangOverride()` pin or
+ * invalidating the file-probe cache.
+ */
+export function withLang<T>(lang: Lang, fn: () => T): T {
+  const prev = scopedLang
+  scopedLang = lang
+  try {
+    return fn()
+  } finally {
+    scopedLang = prev
+  }
+}
+
 /** The currently active language. */
 export function langNow(): Lang {
+  if (scopedLang !== undefined) return scopedLang
   if (override !== 'auto') return override
   const env = process.env.DSH_TUI_LANG
   if (env === 'zh' || env === 'en') return env

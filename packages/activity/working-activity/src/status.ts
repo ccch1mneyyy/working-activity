@@ -17,7 +17,7 @@ import {
   type PhraseSlot,
 } from './phrases.js'
 import { feedSessionEvent } from './compat/session-events.js'
-import { langNow, t, type Lang } from './lang.js'
+import { langNow, t, withLang, type Lang } from './lang.js'
 
 /** Public status phases a UI can render. */
 export type ActivityPhase = 'idle' | 'waiting' | 'thinking' | 'tool' | 'done'
@@ -497,13 +497,13 @@ export class ActivityTracker {
   ) {}
 
   /** Agent transitioned to running/idle. */
-  onAgentStatus(status: 'idle' | 'running'): void {
+  onAgentStatus(status: 'idle' | 'running', at: number = this.now()): void {
     if (status === 'idle') {
       // A live host can go idle with a canceled queue and no further durable
       // event; close the task at this point so its timer cannot run forever.
       if (this.taskStartedAt > 0 && !this.taskClosed
         && this.queueNextTurn + this.queueNextStep === 0) {
-        this.closeTask(this.now())
+        this.closeTask(at)
       }
       // The turn end already moved us to the done phase; idle only clears the
       // lingering done card after its display window.
@@ -512,18 +512,18 @@ export class ActivityTracker {
     }
     if (this.phase === 'idle') {
       this.phase = 'waiting'
-      this.phaseStartedAt = this.now()
+      this.phaseStartedAt = at
       this.waitingFirstToken = true
       this.firstTokenAt = 0
     }
   }
 
   /** The user interrupted the running turn: show a comeback quip next. */
-  onInterrupted(): void {
+  onInterrupted(at: number = this.now()): void {
     if (!this.config.phrases) return
     if ((this.config.features ?? {}).continuePhrases === false) return
     this.pendingPhrase = continuePhrase()
-    this.pendingUntil = this.now() + PENDING_MS
+    this.pendingUntil = at + PENDING_MS
     this.pendingKind = { kind: 'interrupt' }
     this.pendingLang = langNow()
   }
@@ -536,7 +536,7 @@ export class ActivityTracker {
    * every replay of the log — and re-announcing the same model would replace
    * whatever the line is saying with a stale quip.
    */
-  onModelSwitch(modelId: string): void {
+  onModelSwitch(modelId: string, at: number = this.now()): void {
     if (modelId === this.model) return
     this.model = modelId
     if (!this.config.phrases) return
@@ -544,15 +544,15 @@ export class ActivityTracker {
     const quip = modelQuip(modelId)
     if (quip !== null) {
       this.pendingPhrase = quip
-      this.pendingUntil = this.now() + PENDING_MS
+      this.pendingUntil = at + PENDING_MS
       this.pendingKind = { kind: 'model', modelId }
       this.pendingLang = langNow()
     }
   }
 
   /** A context compaction finished (or overflowed): quip about it. */
-  onCompact(kind: 'done' | 'overflow'): void {
-    this.handleCompact(kind, false, this.now())
+  onCompact(kind: 'done' | 'overflow', at: number = this.now()): void {
+    this.handleCompact(kind, false, at)
   }
 
   private handleCompact(kind: 'done' | 'overflow', fromEnd: boolean, at: number): void {
@@ -574,7 +574,7 @@ export class ActivityTracker {
     this.contextTokens = 0
     if (!this.config.phrases) return
     this.pendingPhrase = effectiveKind === 'overflow' ? overflowPhrase() : compactPhrase()
-    this.pendingUntil = this.now() + PENDING_MS
+    this.pendingUntil = at + PENDING_MS
     this.pendingKind = { kind: 'compact', compactKind: effectiveKind }
     this.pendingLang = langNow()
   }
@@ -912,13 +912,13 @@ export class ActivityTracker {
         } else {
           this.donePrefix = t('done-prefix')
         }
-        if (event.interrupted === true) this.onInterrupted()
+        if (event.interrupted === true) this.onInterrupted(at)
         this.clearWaitingReason()
         this.setPhase('done', at)
         return
       }
       case 'route-change':
-        this.onModelSwitch(event.model)
+        this.onModelSwitch(event.model, event.at)
         return
       case 'compaction':
         this.handleCompact(event.overflow === true ? 'overflow' : 'done', event.fromEnd === true, event.at)
@@ -960,7 +960,7 @@ export class ActivityTracker {
         }
         return
       case 'agent-status':
-        this.onAgentStatus(event.status)
+        this.onAgentStatus(event.status, event.at)
         return
       default:
         return
@@ -981,14 +981,17 @@ export class ActivityTracker {
     feedSessionEvent(this, event)
   }
 
-  /** Render the current status snapshot at a wall-clock instant. */
-  render(nowMs: number = this.now()): ActivityState {
-    const state = this.renderBase(nowMs)
-    return this.withHud({
-      ...state,
-      ...(this.taskStartedAt > 0 ? { taskStartedAt: this.taskStartedAt } : {}),
-      taskElapsedMs: this.taskElapsedMs(nowMs),
-    })
+  /** Render the current status snapshot at a wall-clock instant (optionally pinned to `lang`). */
+  render(nowMs: number = this.now(), lang?: Lang): ActivityState {
+    const run = (): ActivityState => {
+      const state = this.renderBase(nowMs)
+      return this.withHud({
+        ...state,
+        ...(this.taskStartedAt > 0 ? { taskStartedAt: this.taskStartedAt } : {}),
+        taskElapsedMs: this.taskElapsedMs(nowMs),
+      })
+    }
+    return lang === undefined ? run() : withLang(lang, run)
   }
 
   /** Phase-specific render, before the compact HUD suffix. */
@@ -1056,13 +1059,8 @@ export class ActivityTracker {
         }
       }
       case 'waiting':
-      case 'thinking': {
-        const rendered = this.renderThinking(nowMs)
-        if (this.phase === 'waiting') {
-          return { ...rendered, phase: 'waiting' }
-        }
-        return rendered
-      }
+      case 'thinking':
+        return this.renderThinking(nowMs)
     }
   }
 
@@ -1689,7 +1687,7 @@ export class ActivityTracker {
     const fragment = toolFragment({ action, detail: last.detail })
     const mark = last.failed ? '✗' : '✓'
     return {
-      phase: this.phase === 'waiting' ? 'thinking' : this.phase,
+      phase: this.phase,
       line: `${mark} ${fragment} · ${durationLabel(last.durationMs)}`,
       label: action,
       detail: last.detail,
@@ -1743,7 +1741,7 @@ export class ActivityTracker {
   private workReminderAt(nowMs: number): string | null {
     const remindAt = this.config.workRemindAt ?? 0
     if (remindAt <= 0) return null
-    const activeMs = this.cumulativeActiveMs + this.taskElapsedMs(nowMs)
+    const activeMs = this.cumulativeActiveMs + (this.taskClosed ? 0 : this.taskElapsedMs(nowMs))
     const hours = activeMs / 3_600_000
     if (hours < remindAt) return null
     const intoBucketMs = (hours % remindAt) * 3_600_000
@@ -1754,7 +1752,7 @@ export class ActivityTracker {
   /** Estimated tokens/s while the stream is fresh (pi parity, opt-in). */
   private tpsPrefix(nowMs: number): string {
     if (!this.config.showTokPerSec || this.tokBuf <= 0) return ''
-    if (nowMs - this.lastChunkAt > TPS_WINDOW_MS) return ''
+    if (nowMs - this.lastChunkAt >= TPS_WINDOW_MS) return ''
     const windowSec = Math.max(1, (nowMs - this.tokWindowStart) / 1000)
     const tps = Math.round(this.tokBuf / windowSec)
     return tps > 0 ? `~${tps} tok/s · ` : ''
@@ -1801,7 +1799,7 @@ export class ActivityTracker {
   /** The fresh self-narration line, or null once the stream has been quiet. */
   private freshNarration(nowMs: number): string | null {
     if (this.narratedText === null) return null
-    if (nowMs - this.lastChunkAt > NARRATE_GRACE_MS) return null
+    if (nowMs - this.lastChunkAt >= NARRATE_GRACE_MS) return null
     return this.narratedText
   }
 

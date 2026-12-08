@@ -110,7 +110,7 @@ function mount(overrides: Record<string, unknown> = {}): Harness {
     b,
     event: (session, type, data = {}) => fire('session/event', session, { type, seq: 0, time: Date.now(), data }),
     fire,
-    disposeFiber: () => { for (const dispose of disposers) dispose() },
+    disposeFiber: () => { for (const dispose of [...disposers].reverse()) dispose() },
   }
 }
 
@@ -353,10 +353,63 @@ describe('line sinks', () => {
     expect(afterAbandon.line).not.toContain('临时文案')
     expect(afterAbandon.phase).toBe('waiting')
 
-    // Fiber unload calls handle.dispose().
-    for (const d of disposers) d()
+    // Fiber unload invokes disposers in Cordis reverse registration order and calls handle.dispose().
+    for (const d of [...disposers].reverse()) d()
     await flush()
     expect(handleDisposed).toBe(true)
+  })
+
+  it('calls pure-Promise (non-callable) ProjectionHandle.dispose() under Cordis reverse-order fiber disposal', async () => {
+    const disposers: Array<{ label: string; fn: () => void }> = []
+    const disposalOrder: string[] = []
+    const disposeHandle = vi.fn(async () => {})
+
+    const ctx = {
+      get: () => undefined,
+      inject: (deps: string[], cb: (pctx: Context) => unknown) => {
+        if (!deps.includes('sessionProjections')) return
+        const pctx = {
+          sessionProjections: {
+            register: () => {
+              // Pure Promise (typeof !== 'function'): relies exclusively on handle.dispose().
+              const registration = Promise.resolve({
+                stateOf: () => undefined,
+                dispose: disposeHandle,
+              })
+              expect(typeof registration).not.toBe('function')
+              return registration
+            },
+          },
+          effect: (callback: () => unknown, label = 'projection') => {
+            const d = callback()
+            if (typeof d === 'function') disposers.push({ label, fn: d as () => void })
+          },
+        } as unknown as Context
+        return cb(pctx)
+      },
+      on: () => () => {},
+      effect: (callback: () => unknown, label = 'outer') => {
+        const d = callback()
+        if (typeof d === 'function') disposers.push({ label, fn: d as () => void })
+      },
+    } as unknown as Context
+
+    WorkingActivity.apply(ctx, { publish: false, lang: 'zh' })
+    await flush()
+
+    // Real Cordis disposes effects in reverse registration order: outer session-timers
+    // effect runs BEFORE projectionCtx.effect.
+    for (const entry of [...disposers].reverse()) {
+      disposalOrder.push(entry.label)
+      entry.fn()
+    }
+    await flush()
+
+    const outerIdx = disposalOrder.indexOf('working-activity session timers')
+    const projIdx = disposalOrder.indexOf('working-activity projection handle')
+    expect(outerIdx).toBeGreaterThanOrEqual(0)
+    expect(projIdx).toBeGreaterThan(outerIdx)
+    expect(disposeHandle).toHaveBeenCalledTimes(1)
   })
 })
 
