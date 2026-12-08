@@ -1,9 +1,12 @@
 {
   "name": "pi-working-activity",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "description": "Lively Working-line for pi CLI — live tool progress, playful phrases, settings panel, doctor, self-narration",
   "author": "chimney <ccchimneyyy@gmail.com>",
   "license": "MIT",
+  "engines": {
+    "node": ">=22.19.0"
+  },
   "keywords": [
     "pi-package",
     "pi-extension",
@@ -20,7 +23,7 @@
   },
   "scripts": {
     "check": "npm run typecheck",
-    "test": "node --experimental-strip-types --test --test-force-exit tests/index.test.ts",
+    "test": "node --experimental-strip-types --test tests/index.test.ts",
     "typecheck": "tsc --noEmit --target ES2022 --module NodeNext --moduleResolution NodeNext --allowImportingTsExtensions --esModuleInterop --skipLibCheck extensions/index.ts tests/index.test.ts"
   },
   "peerDependencies": {
@@ -36,8 +39,8 @@
     }
   },
   "devDependencies": {
-    "@earendil-works/pi-coding-agent": ">=0.81.0",
-    "@earendil-works/pi-tui": "*",
+    "@earendil-works/pi-coding-agent": "^1.8.0",
+    "@earendil-works/pi-tui": "^1.8.0",
     "@types/node": "^24.0.0",
     "typescript": "^5.8.0"
   },

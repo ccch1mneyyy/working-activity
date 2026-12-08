@@ -75,13 +75,23 @@ pi 版是 `pi-working-activity` 扩展的源码，直接由 pi 加载 TypeScript
 
 普通输出不会直接进入 Working 行，只展示结构化进度、百分比和可识别阶段。
 
-### 快工具队列
+### 快工具队列与耗时粘留
 
-执行时间不足 1.5 秒的工具不会被跳过：快工具排队逐个播报约 1 秒，最后一条粘留约 3 秒。
+执行时间不足 1.5 秒的工具不会被跳过：快工具排队逐个播报约 1 秒，最后一条粘留约 3 秒，并优先使用 PI 单调时钟 `durationMs` 显示真实耗时（亚秒精确到毫秒，如 `✓ 翻翻 foo.ts · 87ms` / `✗ 跑命令 npm test · 420ms`）。每轮从思考切入第一个工具时，还会短暂显示一句开场过渡语（如「想好了，上手」）。
+
+### 嵌套工具与流式参数感知（PI 1.8+）
+
+- 支持 `codemode` / `ctx.executeTool()` 产生的嵌套调用（`parentToolCallId`）：在父工具旁实时展示 `↳ <子调用>`，不重复计入顶层工具总数或连击。
+- 监听 `toolcall_start` / `toolcall_delta`：流式生成大型 `write` / `edit` 参数时立即离开「呼叫模型…」等待态。
+- 支持 `tool_search`、`codemode`、`pwsh` 及通用 MCP 工具参数回退提取。
+
+### 等待用户确认感知（PI 1.8+）
+
+监听 `ui_prompt_start` / `ui_prompt_end`：当工具或扩展弹出阻塞式确认、选择或输入对话框时，Working 行立即显示 `等待你确认…` / `Waiting for your input…`，并自动暂停思考、工具与会话活跃计时，避免把等待人的时间算成模型耗时。
 
 ### 思考文案池
 
-思考时轮换 95 条口语化短句，约 2.6 秒一换：
+思考时轮换 100+ 条口语化短句（中/英双语），约 2.6 秒一换：
 
 ```
 嗯…让我捋捋 → 盘一下盘一下 → 大脑转起来了 → 思考.gif → 啾，让我想想 → lol → 别催别催
@@ -103,30 +113,37 @@ pi 版是 `pi-working-activity` 扩展的源码，直接由 pi 加载 TypeScript
 
 四层效果叠加：平滑色相梯度慢滚、亮度波浪呼吸、带下划线的高光从左扫到右、两侧金边花饰轮转。
 
-### 模型自述
+### 模型自述与聊天区清理
 
-默认开启。扩展通过 `before_agent_start` 向模型注入约定：每个步骤开始时写 `⏵ 你在做什么（≤20 字）`。扩展实时解析流式输出，把自述显示在 Working 行。可在配置中设 `"narrate": false` 或执行 `/activity narrate off` 关闭。
+默认开启。扩展通过 `before_agent_start` 向模型注入约定：每个步骤开始时单独一行写 `⏵ 你在做什么（≤20 字）`。
+
+- **Prompt Cache 安全（PI 1.8+）**：优先写入 `event.systemPromptOptions.sections.working_activity`（保持 provider prompt caching 命中），旧版 pi 自动回退到返回 `{ systemPrompt }`。
+- **边界安全解析**：每轮/每条消息重置流式缓冲；仅识别行首 `⏵`，处理连续 `⏵` 与无换行正文泄漏，保留 `foo.ts` / `v1.8.0` 等点号标识，剥离 ANSI/OSC 控制字符并按 80 显示列宽截断。
+- **聊天区可选弱化/隐藏（PI 1.8+）**：借助 `pi.registerMarkdownTransformer`，可通过 `narrationDisplay`（`/activity narration show|dim|hide`，默认 `show`）在聊天区将代码块外的独立 `⏵` 行弱化为引用块或隐藏，不修改会话历史与 LLM 上下文。
+
+可在配置中设 `"narrate": false` 或执行 `/activity narrate off` 关闭自述。
 
 ```
 ⏵ 查一下报错原因        →  Working 行：查一下报错原因 · 搜搜 error.log
 ⏵ 给补丁跑个验证        →  Working 行：给补丁跑个验证 · 跑命令 node test
 ```
 
-### 配速与收尾摘要
+### 配速、任务级计时与排队感知
 
-- 思考中：`嗯… · 总1m23s`
+- 思考中：`嗯… · 总1m23s`（跨 `steer` / `followUp` 插话保留任务级总耗时）
+- 排队插话：监听 `input` 与 `ctx.hasPendingMessages()`，运行中有排队消息时显示 `+N 排队` / `+N queued`
 - 工具中：`改改 file.ts · 3s`
-- 结束后：底部状态区显示 `搞定 ✓ · 4 工具 · 想3s 干2s`，对话区末尾通知 `⏱ 总用时 1m23s · 4 工具 · 想12s 干11s`
+- 结束后：底部状态区显示 `搞定 ✓ · 4 工具 · 想3s 干2s`，对话区末尾通知 `⏱ 总用时 1m23s · 4 工具 · 想12s 干11s`；同时清空 Working 行与事件总线状态，正确识别早期中断（`agent_settled.aborted`）
 
-### 上下文预警
+### 上下文预警与常驻 HUD
 
-每 3 秒检查一次 context 用量，超过阈值（默认 80%）时 Working 行变黄：
+每 3 秒检查一次 context 用量，超过预警阈值（默认 80%）变黄、超过危险阈值（默认 95%）变红：
 
 ```
 ⚠ 上下文85% · 嗯… · 总1m23s
 ```
 
-`contextWarnAt: 0` 关闭。
+`contextWarnAt: 0` 仅关闭黄色预警，不影响红色 `contextDangerAt` 独立生效（设为 `0` 可单独关闭危险阈值）。另提供可选 `contextHud` 特性开关，开启后在未达阈值时显示轻量 `ctx XX%` 后缀。
 
 ### 连击与慢工具
 
@@ -135,7 +152,7 @@ pi 版是 `pi-working-activity` 扩展的源码，直接由 pi 加载 TypeScript
 
 ### 工具剩余时间
 
-工具回报进度百分比时，按已耗时与完成比例推算剩余时间（支持 `percent` / `percentage` / `progressPercent` / `current/total`）：
+工具回报进度百分比时（支持结构化 `percent` / `percentage` / `progressPercent` / `current/total` 以及文本流中的 `%`），在已运行满 1 秒后按完成比例推算剩余时间（超过 60 秒自动格式化为 `XmYs`）：
 
 ```
 拉取模型权重 · 42% · 还剩~11s
@@ -145,13 +162,24 @@ pi 版是 `pi-working-activity` 扩展的源码，直接由 pi 加载 TypeScript
 
 ### git 分支上下文
 
-检测到 git 操作（`git` / `gh` 等工具名，或 bash 类命令里含 `git `）时显示当前分支，缓存 20 秒、异步获取、不阻塞渲染：
+检测到 git 操作（`git` / `gh` 等工具名，或 `bash` / `pwsh` / `powershell` / `cmd` 等命令参数 `command` / `cmd` / `cmdline` 里含 `git `）时显示当前分支，缓存 20 秒、异步刷新且 TTL 过期时不闪烁清空、不阻塞渲染：
 
 ```
 拉代码 · main · 3s
 ```
 
 非 git 仓库自动隐藏。
+
+### 中英双语（i18n）
+
+支持 `lang: "auto" | "zh" | "en"`（默认 `"auto"`，按 `PI_LANG` / `LC_ALL` / `LC_MESSAGES` / `LANG` 与 `Intl` 本地化自动识别）。全套思考/等待/工具/彩蛋/失败/收尾文案、自述指令与命令提示均支持中英热切换（`/activity lang auto|zh|en` 或设置面板）。
+
+### 主题与终端适配
+
+- 星辉与炫彩流光均使用前景专用重置 `\x1b[39m`（不破坏外层背景色）；
+- 自动适配亮色主题（`theme.appearance === "light"`，亮背景采用加深对比而非泛白）；
+- 检测 `theme.getColorMode()`：非真彩终端（256 色等）优雅回退到主题 accent，不输出乱码 RGB；
+- 使用列宽感知截断（`pi-tui` `visibleWidth` / `truncateToWidth` / `stripTerminalSequences`），窄终端不换行抖动。
 
 ### 时间感知
 
@@ -160,9 +188,9 @@ pi 版是 `pi-working-activity` 扩展的源码，直接由 pi 加载 TypeScript
 
 ### 动画预设
 
-`/activity` 打开交互选择器，或 `/activity frames <name>` 直接切换。内置 28 个预设，包括：
+`/activity` 打开交互选择器，或 `/activity frames <name>` 直接切换。内置 31 个预设（另支持 `random` 每轮随机），默认 `moon8`：
 
-`claude` `braille` `moon` `moon8` `comet` `spark` `breathe` `dots` `circle` `star2` `flip` `aesthetic` `hamburger` `whale-spout` `whale-spin` `whale-bubbles` `clock` `traffic_lights` `random` 等。
+`moon8` `claude` `star2` `sand` `triangle` `box` `box2` `corners` `point` `layer` `flip` `aesthetic` `hamburger` `moon` `whale-spout` `whale-spin` `comet` `breathe` `dots` `arrow` `spark` `bar` `braille` `arc` `circle` `grow` `noise` `bounce` `bar2` `dqpb` `toggle`（+ `random`）。
 
 ### 英文冷幽默
 
@@ -199,41 +227,42 @@ pi 的流式事件不提供逐段 usage，因此这是实时估算值；收尾�
 
 自动检测元旦、春节、情人节、愚人节、劳动节、儿童节、万圣节、平安夜、圣诞与跨年，思考池混入节日文案，并使用七彩流光渲染。
 
-### 模型切换梗
+### 模型与思考等级切换梗
 
-`/model` 切换模型时，Working 行显示一句与模型名相关的文案，1.5 秒后恢复。
+- `/model` 切换模型时显示一句与模型名相关的文案，2.5 秒后恢复（会话恢复 `source === "restore"` 时不打扰）。
+- 监听 `thinking_level_select`：交互切换思考等级时短暂提示当前档位。
 
 ### 累计活跃提醒
 
-默认每累计活跃 3 小时提醒一次休息。只有 agent 真正运行的时间计入；`workRemindAt: 0` 关闭，或改成其他小时数。
+默认每累计活跃 3 小时提醒一次休息。使用真实挂钟增量计时，仅统计 agent 真正运行的活跃时间（自动排除空闲与 `ui_prompt` 等待用户确认时间）；`workRemindAt: 0` 关闭，或改成其他小时数。
 
 ### 成本与 token 核算
 
-每轮结束（≥3 秒）时在通知中追加本轮成本与 token 总量，读取 pi 官方核算的 `usage.cost.total`：
+每轮结束（≥3 秒）时在通知中追加本轮成本与 token 总量，读取 pi 官方核算的 `usage.cost.total`，覆盖主消息（去重后统计）、`tool_result.usage`、上下文压缩消耗与 `pi.appendUsage()` 记账条目（`UsageEntry`）：
 
 ```
 ⏱ 总用时 2m12s · 15 工具 · 想 123s 干 6s · 💰 $0.087 · 🔥 34.2k tok
 ```
 
-`/activity stats` 查看分项：本轮 / 会话累计花费、缓存命中率、思考 token。
+`/activity stats` 查看分项：本轮 / 会话累计花费、缓存命中率、思考 token 与真实累计活跃时长。
 
 | 字段 | 来源 |
 |---|---|
-| 成本 | pi 官方 `usage.cost.total`（含缓存折扣、阶梯价） |
+| 成本 | pi 官方 `usage.cost.total`（含缓存折扣、阶梯价、工具与 `UsageEntry`） |
 | token | input + output + cacheRead + cacheWrite |
 | 缓存命中 | cacheRead / (input + cacheRead) |
 | 思考 | reasoning token（output 的子集，不重复计费） |
 
 ### 上下文压缩感知
 
-监听 `session_compact` 事件，上下文被压缩时显示通知，与上下文预警形成完整闭环：
+监听 `session_compact` 与 `session_compact_failed` 事件，上下文压缩成功、取消或失败时给出清晰反馈（遵循 `minimal` 模式与 `phrases` 开关，压缩后 `tokensAfter` 暂缺时仍保留 `tokensBefore`）：
 
 ```
-🗜️ 上下文已压缩 · 45.0k→12.0k tok · 腾出 73%
-🗜️ 溢出自动压缩 · 45.0k→12.0k tok · 腾出 73% · 将重试
+🗜️ 瘦了个身 · 45.0k→12.0k tok · 省了 73%
+🗜️ 装不下了 · 压缩前 45.0k tok · 马上重试
 ```
 
-压缩调用的成本也会累计到本轮 / 会话统计。
+压缩调用的成本与 token 均会累计到本轮 / 会话统计。
 
 ### 自定义工具映射
 
@@ -250,16 +279,16 @@ pi 的流式事件不提供逐段 usage，因此这是实时估算值；收尾�
 
 ### 交互设置面板
 
-`/activity settings` 打开可搜索的设置面板，统一调整模式、动画、自述、速率、上下文阈值、活跃提醒和全部特性开关。面板顶部使用当前主题实时播放动画与文案预览；每次切换立即持久化。
+`/activity settings` 打开可搜索、支持鼠标交互（`handleMouse`）与 OSC 7501 阻塞状态报告的设置面板，统一调整模式、语言、动画、自述、聊天区 `⏵` 显示、速率、上下文阈值、活跃提醒和全部特性开关。面板顶部使用当前主题实时播放动画与文案预览；每次切换立即持久化。
 
 ### 内置 Doctor
 
 `/activity doctor` 检查：
 
-- 配置 JSON 是否可解析、阈值关系是否有效；
-- 当前预设与全部动画结构是否完整；
+- 配置 JSON 是否可解析、字段类型与阈值关系是否有效；
+- 当前预设与全部 31 套动画结构是否完整；
 - 特性键是否认识；
-- 当前主题能否提取 RGB accent；
+- 当前主题亮暗外观、色彩模式与 RGB accent 提取状态；
 - 配置目录与文件是否真正可读写。
 
 ### 双模式与特性开关
@@ -277,7 +306,7 @@ pi 的流式事件不提供逐段 usage，因此这是实时估算值；收尾�
 /activity feature shimmer auto →  恢复跟随模式
 ```
 
-可开关特性：`phrases`（俏皮文案）`rareEggs`（彩虹彩蛋）`nightPhrases`（深夜文案）`weekend`（周末问候）`holidays`（节假日）`combo`（连击）`failPhrases`（失败文案）`modelQuips`（模型梗）`shimmer`（星辉扫过）`continuePhrases`（打断接梗）
+可开关特性：`phrases`（俏皮文案）`rareEggs`（彩虹彩蛋）`nightPhrases`（深夜文案）`weekend`（周末问候）`holidays`（节假日）`combo`（连击）`failPhrases`（失败文案）`modelQuips`（模型/思考档位梗）`shimmer`（星辉扫过）`continuePhrases`（打断接梗）`cost`（成本与 token）`contextHud`（常驻轻量 `ctx XX%` HUD，默认关）`queue`（排队消息徽章）
 
 ## 安装
 
@@ -291,19 +320,23 @@ pi install npm:pi-working-activity
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `frames` | `string` | `"moon"` | 动画预设名，`"random"` 每轮随机 |
+| `frames` | `string` | `"moon8"` | 动画预设名（共 31 套），`"random"` 每轮随机 |
+| `lang` | `"auto" \| "zh" \| "en"` | `"auto"` | 文案与 UI 语言，`"auto"` 自动检测系统语言 |
 | `narrate` | `boolean` | `true` | `⏵` 模型自述开关（显式 `false` 关闭） |
-| `contextWarnAt` | `number` | `80` | 上下文预警阈值（百分比），`0` 关闭 |
-| `contextDangerAt` | `number` | `95` | 上下文危险阈值，超过后变红 |
+| `narrationDisplay` | `"show" \| "dim" \| "hide"` | `"show"` | 聊天区原始 `⏵` 行渲染方式（需 PI 1.8+） |
+| `contextWarnAt` | `number` | `80` | 上下文预警阈值（百分比），`0` 关闭（不影响危险阈值） |
+| `contextDangerAt` | `number` | `95` | 上下文危险阈值，超过后变红，`0` 关闭 |
 | `showTokPerSec` | `boolean` | `false` | 流式输出时显示 `~tok/s` 估算速率 |
 | `workRemindAt` | `number` | `3` | 累计活跃 N 小时提醒休息，`0` 关闭 |
 | `customPhrases` | `string[]` | `[]` | 追加到思考文案池的自定义短句 |
 | `customActions` | `object` | — | 自定义工具 → 文案映射，如 `{"my_tool": ["搞一下","整一个"]}` |
-| `debugLog` | `boolean` | `false` | 调试日志（`~/.pi/agent/working-activity-debug.log`，超过 512KB 自动截断） |
+| `debugLog` | `boolean` | `false` | 调试日志（`~/.pi/agent/working-activity-debug.log`，运行期与启动均限 512KB） |
 | `mode` | `string` | `"lively"` | `"minimal"` 只保留功能性信息 |
-| `features` | `object` | — | 单特性开关，如 `{"rareEggs": false}`，覆盖 mode 默认 |
+| `features` | `object` | — | 单特性开关，如 `{"rareEggs": false, "contextHud": true}`，覆盖 mode 默认 |
 
 ## 命令
+
+支持 Tab 自动补全（`getArgumentCompletions`），覆盖全部子命令、预设、语言、自述显示与特性键。
 
 | 命令 | 说明 |
 |---|---|
@@ -312,40 +345,44 @@ pi install npm:pi-working-activity
 | `/activity` | 打开动画预设交互选择器 |
 | `/activity frames <name>` | 直接切换预设，如 `/activity frames claude` |
 | `/activity frames random` | 每轮随机一个预设 |
+| `/activity lang auto\|zh\|en` | 切换语言（自动 / 中文 / 英文） |
 | `/activity narrate on\|off` | 开关模型自述 |
+| `/activity narration show\|dim\|hide` | 切换聊天区 `⏵` 行显示方式（原样 / 弱化引用 / 隐藏） |
 | `/activity mode lively\|minimal` | 总开关：花哨 / 极简 |
 | `/activity feature` | 列出所有特性开关状态 |
 | `/activity feature <名> on\|off\|auto` | 单特性开关，auto 恢复跟随模式 |
 | `/activity status` | 显示当前所有配置 |
-| `/activity warn <0-100>` | 修改上下文预警阈值，0 = 关闭 |
-| `/activity danger <n>` | 修改红色危险阈值，必须不低于 warn 阈值 |
+| `/activity warn <0-100>` | 修改上下文预警阈值，0 = 关闭预警 |
+| `/activity danger <0\|n>` | 修改红色危险阈值，0 = 关闭 |
 | `/activity tps on\|off` | 开关流式 `~tok/s` 估算显示 |
 | `/activity remind <0-24>` | 设置累计活跃提醒间隔，0 = 关闭 |
 | `/activity phrase add <文案>` | 追加自定义思考短语 |
 | `/activity phrase list` | 列出所有自定义短语 |
-| `/activity stats` | 本轮 + 会话统计：工具数、想/干比、成本、token、缓存命中、思考 token |
+| `/activity stats` | 本轮 + 会话统计：工具数、想/干比、成本、token、缓存命中、思考 token、真实活跃时长 |
 | `/activity config export` | 导出当前配置 JSON 到当前目录 `working-activity.export.json` |
-| `/activity config import <路径>` | 从文件导入配置并立即生效（自动校验） |
+| `/activity config import <路径>` | 从文件导入配置并立即生效（支持含空格路径与引号，按 `ctx.cwd` 解析） |
 
 ## 模型自述原理
 
-1. 扩展通过 `before_agent_start` 把约定追加到该轮 system prompt：「每一步写 `⏵ 你正在做的事（≤20 字）`」。
+1. 扩展通过 `before_agent_start` 写入 `event.systemPromptOptions.sections.working_activity`（保留 prompt cache；旧版 pi 回退到 `systemPrompt`）：「在正文最前面单独一行写 `⏵ 你正在做的事（≤20 字）`，然后换行继续回复」。
 2. 模型在流式输出中写下 `⏵ 查一下报错原因`。
-3. 扩展实时解析 `text_delta`，提取最新 `⏵` 行显示在 Working 行。
-4. 每个 LLM turn 重置等待态；自述最低展示 2 秒，流式活跃时不消失，安静 5 秒后退回普通文案。
+3. 扩展在每轮与每条消息开始时清空缓冲，实时提取最新行首 `⏵` 并做边界/宽度清洗，显示在 Working 行。
+4. 可通过 `narrationDisplay`（`dim` / `hide`）仅在聊天区渲染层弱化或隐藏原始 `⏵` 行；自述最低展示 2 秒，流式活跃时不消失，安静 5 秒后退回普通文案。
 
 ## 文案风格
 
 - 中文：短、口语、俏皮，不说教不摆谱。
-- 英文：面无表情的冷幽默，穿插在中文文案中制造反差。
+- 英文：面无表情的冷幽默，穿插在中文文案中制造反差，亦提供完整英文文案池。
 - 游戏梗（SSR、金色传说、gg、ez）只放在稀有彩蛋池（1/150 爆率），不影响日常使用。
 
 ## 开发
 
+需要 Node.js `>= 22.19.0`（对齐 PI 1.8.0）。
+
 ```sh
 npm run check       # 语法/类型检查（npm run typecheck 的别名）
 npm run typecheck   # TypeScript 类型检查
-npm test            # 测试
+npm test            # 测试（无需 --test-force-exit，全部定时器干净退出）
 ```
 
 pi 版没有构建步骤，`extensions/index.ts` 即发布源码。
