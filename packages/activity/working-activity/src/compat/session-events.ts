@@ -11,7 +11,7 @@
  * mapping below is the legacy path kept for replaying older logs. It must stay:
  * sessions written by pre-0.1.5 hosts still carry those events, and replaying
  * them is the only way a resuming user sees the same line they saw live.
- * @module @deepseek-ai/dsh-working-activity/compat/session-events
+ * @module dsh-working-activity/compat/session-events
  */
 
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
@@ -20,6 +20,16 @@ import { resultCallId, resultFailed } from './tool-result.js'
 
 /** Turn-end reason kinds that mean "the user stopped this turn". */
 const INTERRUPTED_REASONS: readonly string[] = ['aborted', 'interrupted']
+
+/** Durable Agent Team member phases (active/provisioning + terminal phases). */
+const TEAM_MEMBER_PHASES = new Set<string>([
+  'provisioning', 'active', 'failed', 'stopped', 'shutdown', 'removed', 'completed',
+])
+
+/** Subagent status/phase values that mean the child has stopped running. */
+const SUBAGENT_TERMINAL_STATES = new Set<string>([
+  'completed', 'stopped', 'settled', 'failed', 'removed', 'shutdown',
+])
 
 /**
  * Normalize one durable session event.
@@ -55,13 +65,20 @@ export function toActivityEvents(event: SessionEvent): readonly ActivityEvent[] 
     return [{ kind: 'route-change', at: event.time, model }]
   }
   if (eventType === 'user/message') {
-    // A compaction replaces the context with a checkpoint message; its source
-    // kind is the durable marker. The source carries no overflow flag (only the
-    // compaction id and the initiating command), so a finished compaction is
-    // all this signal can prove.
-    const source = (event.data as { message?: { source?: { kind?: unknown } } }).message?.source
-    if (source?.kind !== 'compact-checkpoint') return []
-    return [{ kind: 'compaction', at: event.time }]
+    // Support both legacy `{ message: { source } }` and direct `UserMessage`
+    // `{ source }` payloads.
+    const data = asRecord(event.data)
+    const source = asRecord(asRecord(data?.message)?.source ?? data?.source)
+    if (source?.kind === 'compact-checkpoint') {
+      return [{ kind: 'compaction', at: event.time }]
+    }
+    if (source?.kind === 'subagent-settled') {
+      const childId = asString(source.senderSessionId) ?? asString(source.childId)
+      if (childId !== undefined) {
+        return [{ kind: 'subagent-end', at: event.time, subagentId: childId }]
+      }
+    }
+    return []
   }
   // The stall vocabulary (0.1.7-rc.2+ `KNOWN_SESSION_EVENT_TYPES`; widened
   // strings because older `SessionEventMap` copies predate them). Without these
@@ -73,14 +90,51 @@ export function toActivityEvents(event: SessionEvent): readonly ActivityEvent[] 
     return [{ kind: 'waiting-reason', at: event.time, reason: 'retry' }]
   }
   if (eventType === 'approval/asked') {
-    // A tool is parked on the user's decision.
-    return [{ kind: 'waiting-reason', at: event.time, reason: 'approval' }]
+    // A tool is parked on the user's decision. Carry its request id when
+    // present so concurrent approvals do not clear prematurely.
+    const data = asRecord(event.data)
+    const requestId = asString(data?.id) ?? asString(data?.requestId)
+    return [{
+      kind: 'waiting-reason',
+      at: event.time,
+      reason: 'approval',
+      ...(requestId === undefined ? {} : { requestId }),
+    }]
   }
   if (eventType === 'approval/decided') {
-    return [{ kind: 'waiting-cleared', at: event.time }]
+    const data = asRecord(event.data)
+    const requestId = asString(data?.id) ?? asString(data?.requestId)
+    return [{
+      kind: 'waiting-cleared',
+      at: event.time,
+      ...(requestId === undefined ? {} : { requestId }),
+    }]
   }
   if (eventType === 'compaction/start') {
-    return [{ kind: 'waiting-reason', at: event.time, reason: 'compaction' }]
+    const data = asRecord(event.data)
+    const overflow = data?.trigger === 'context-overflow' || data?.overflow === true
+    return [{
+      kind: 'waiting-reason',
+      at: event.time,
+      reason: 'compaction',
+      ...(overflow ? { overflow: true } : {}),
+    }]
+  }
+  if (eventType === 'compaction/end') {
+    const data = asRecord(event.data)
+    // A failed/cancelled compaction releases the lock without succeeding.
+    if (data?.error !== undefined) {
+      return [{ kind: 'waiting-cleared', at: event.time, reason: 'compaction' }]
+    }
+    // Prune-only compactions emit `compaction/end` without a `compact-checkpoint`
+    // user message; signal completion so the compaction stall always clears.
+    const overflow = data?.trigger === 'context-overflow' || data?.overflow === true
+    return [{
+      kind: 'compaction',
+      at: event.time,
+      fromEnd: true,
+      ...(overflow ? { overflow: true } : {}),
+    }]
   }
   if (eventType === 'request/context') {
     const window = (event.data as { contextWindow?: unknown }).contextWindow
@@ -128,29 +182,42 @@ export function toActivityEvents(event: SessionEvent): readonly ActivityEvent[] 
     return id === undefined ? [] : [{ kind: 'job-end', at: event.time, jobId: id }]
   }
   if (eventType === 'subagent/catalog') {
-    const data = event.data as { childId?: unknown; mode?: unknown; label?: unknown }
-    const id = asString(data.childId)
+    const data = asRecord(event.data)
+    const id = asString(data?.childId)
     if (id === undefined) return []
-    const label = asString(data.label)
+    const status = asString(data?.status) ?? asString(data?.phase)
+    if (status !== undefined && SUBAGENT_TERMINAL_STATES.has(status)) {
+      return [{ kind: 'subagent-end', at: event.time, subagentId: id }]
+    }
+    const label = asString(data?.label)
     return [{
       kind: 'subagent-catalog',
       at: event.time,
       subagent: {
         id,
-        mode: asString(data.mode) ?? 'unknown',
+        mode: asString(data?.mode) ?? 'unknown',
         ...(label === undefined ? {} : { label }),
       },
     }]
   }
+  if (eventType === 'subagent/end' || eventType === 'subagent/settled') {
+    const data = asRecord(event.data)
+    const id = asString(data?.childId) ?? asString(data?.id) ?? asString(data?.sessionId)
+    return id === undefined ? [] : [{ kind: 'subagent-end', at: event.time, subagentId: id }]
+  }
   if (eventType === 'team/member') {
     const member = asRecord((event.data as { member?: unknown }).member)
     const id = asString(member?.id)
-    const phase = member?.phase
-    if (id === undefined || (phase !== 'provisioning' && phase !== 'active' && phase !== 'failed')) return []
+    const phase = asString(member?.phase)
+    if (id === undefined || phase === undefined || !TEAM_MEMBER_PHASES.has(phase)) return []
     return [{
       kind: 'team-member',
       at: event.time,
-      member: { id, name: asString(member?.name) ?? id, phase },
+      member: {
+        id,
+        name: asString(member?.name) ?? id,
+        phase: phase as 'provisioning' | 'active' | 'failed' | 'stopped' | 'shutdown' | 'removed' | 'completed',
+      },
     }]
   }
   if (eventType === 'team/task') {
@@ -248,7 +315,8 @@ export function toActivityEvents(event: SessionEvent): readonly ActivityEvent[] 
     case 'turn/end': {
       const reason = event.data.reason as { kind?: unknown } | undefined
       const interrupted = typeof reason?.kind === 'string' && INTERRUPTED_REASONS.includes(reason.kind)
-      return [{ kind: 'turn-end', at: event.time, interrupted }]
+      const failed = reason?.kind === 'error'
+      return [{ kind: 'turn-end', at: event.time, interrupted, ...(failed ? { failed: true } : {}) }]
     }
     default:
       return []
@@ -298,14 +366,14 @@ function settledText(message: unknown): string {
   if (message === null || typeof message !== 'object') return ''
   const content = (message as { content?: unknown }).content
   if (!Array.isArray(content)) return ''
-  let text = ''
+  const parts: string[] = []
   for (const block of content) {
     if (block === null || typeof block !== 'object') continue
     const record = block as { type?: unknown; text?: unknown }
-    if (record.type !== 'text' || typeof record.text !== 'string') continue
-    text += record.text
+    if (record.type !== 'text' || typeof record.text !== 'string' || record.text.length === 0) continue
+    parts.push(record.text)
   }
-  return text
+  return parts.join('\n')
 }
 
 

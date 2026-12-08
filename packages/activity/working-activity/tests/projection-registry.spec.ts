@@ -20,7 +20,7 @@
  * @module @deepseek-ai/dsh-working-activity/tests/projection-registry
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
@@ -50,6 +50,7 @@ describe('projection definition corridors', () => {
     expect(typeof definition.view).toBe('function')
     expect(typeof definition.wire?.viewSchema?.safeParse).toBe('function')
     expect(typeof definition.wire?.view).toBe('function')
+    expect(definition.wire?.summary).toBe(false)
     expect(typeof definition.init).toBe('function')
     expect(typeof definition.apply).toBe('function')
     expect(definition.stateVersion).toBeGreaterThan(0)
@@ -79,8 +80,14 @@ describe('projection definition corridors', () => {
         sessionProjections: {
           onChanged(listener: (session: unknown, key: string, value: unknown) => void): () => void
           snapshot(session: unknown, keys?: readonly string[]): { values: Record<string, unknown> }
+          summaryKeys(): ReadonlySet<string>
+          stateOf(session: unknown, key: string): unknown
         }
       }).sessionProjections
+      // `summary: false` keeps workingActivity out of cold session-list summary reads.
+      expect(registry.summaryKeys().has(KEY)).toBe(false)
+      // Spy on deprecated registry.stateOf: 0.2.2+ must use ProjectionHandle.stateOf instead.
+      const deprecatedStateOfSpy = vi.spyOn(registry, 'stateOf')
       const off = registry.onChanged((_session, key, value) => {
         if (String(key) === KEY) pushed.push(value)
       })
@@ -113,6 +120,8 @@ describe('projection definition corridors', () => {
       expect(wire?.lang).toBe('zh')
       // The push path a client lives on must also fire on this registry.
       expect(pushed.length).toBeGreaterThan(0)
+      // Zero calls to deprecated registry.stateOf(session, key)!
+      expect(deprecatedStateOfSpy).not.toHaveBeenCalled()
     } finally {
       await ctx.fiber.dispose()
     }

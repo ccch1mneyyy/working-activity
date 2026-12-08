@@ -3,7 +3,7 @@
  * session events (turn/step/tool/stream) plus agent running/idle transitions
  * and renders a human-readable status line at any wall-clock instant. No I/O,
  * no timers, no cordis — deterministic given the event stream and a clock.
- * @module @deepseek-ai/dsh-working-activity/status
+ * @module dsh-working-activity/status
  */
 
 import type {
@@ -17,7 +17,7 @@ import {
   type PhraseSlot,
 } from './phrases.js'
 import { feedSessionEvent } from './compat/session-events.js'
-import { langNow, t } from './lang.js'
+import { langNow, t, type Lang } from './lang.js'
 
 /** Public status phases a UI can render. */
 export type ActivityPhase = 'idle' | 'waiting' | 'thinking' | 'tool' | 'done'
@@ -30,7 +30,7 @@ export type ActivityPhase = 'idle' | 'waiting' | 'thinking' | 'tool' | 'done'
  * persisted projection checkpoint from an older build is discarded (the host
  * refolds the log) instead of being misread as the new shape.
  */
-export const TRACKER_SNAPSHOT_VERSION = 8
+export const TRACKER_SNAPSHOT_VERSION = 9
 
 /** One snapshot of the model's activity, renderable by any UI. */
 export interface ActivityState {
@@ -44,7 +44,7 @@ export interface ActivityState {
   readonly detail?: string
   /** The playful phrase currently shown. */
   readonly phrase?: string
-  /** Tools completed in the current turn. */
+  /** Tools completed in the current turn (or task on `done`). */
   readonly toolCount: number
   /** Wall-clock milliseconds since the current turn started (0 when idle). */
   readonly turnElapsedMs: number
@@ -62,6 +62,10 @@ export interface ActivityState {
   readonly taskStartedAt?: number
   /** Elapsed time of the current task at render time. */
   readonly taskElapsedMs?: number
+  /** Structured stall reason when waiting on approval, retry, or compaction. */
+  readonly stalled?: WaitingReason
+  /** True when `done` ended in failure/error or while rendering a failed settled tool (`✗`). */
+  readonly failed?: boolean
 }
 
 /** Per-turn thinking/tooling split, exposed for done summaries and stats. */
@@ -134,6 +138,8 @@ export interface TrackerConfig {
   readonly contextWarnAt?: number
   /** Context-pressure danger threshold, in percent (default 95). */
   readonly contextDangerAt?: number
+  /** Parse and surface `⏵` self-narration lines (default true). */
+  readonly narrate?: boolean
 }
 
 /** A tool execution in flight. */
@@ -141,6 +147,7 @@ interface ActiveTool {
   readonly callId: string
   readonly name: string
   readonly action: string
+  readonly actionLang?: Lang
   readonly detail: string
   readonly isGit: boolean
   readonly startedAt: number
@@ -152,13 +159,21 @@ interface ActiveTool {
 
 /** A tool that finished but keeps its card in the replay queue. */
 interface DoneTool {
+  readonly name: string
   readonly action: string
+  readonly actionLang?: Lang
   readonly detail: string
   readonly failed: boolean
   readonly endedAt: number
   /** How long the tool ran; shown while the settled line lingers. */
   readonly durationMs: number
 }
+
+/** Semantic origin of a one-off pending quip, so `/lang` flips re-render cleanly. */
+type PendingKind =
+  | { readonly kind: 'interrupt' }
+  | { readonly kind: 'model'; readonly modelId: string }
+  | { readonly kind: 'compact'; readonly compactKind: 'done' | 'overflow' }
 
 /**
  * The wire shape of {@link ActivityTracker.snapshot} — module-private on
@@ -189,8 +204,12 @@ interface TrackerSnapshotShape {
   readonly recentStream: string
   readonly turnTokens: number
   readonly donePrefix: string
+  readonly donePrefixLang: Lang
+  readonly lastTurnFailed: boolean
   readonly pendingPhrase: string | null
   readonly pendingUntil: number
+  readonly pendingKind: PendingKind | null
+  readonly pendingLang: Lang | null
   readonly gitBranch: string | null
   /** Last announced model route, so a restored tracker keeps the dedupe. */
   readonly model: string | null
@@ -202,13 +221,16 @@ interface TrackerSnapshotShape {
   readonly waitingReason: WaitingReason | null
   /** When the current stall began (0 with none). */
   readonly waitingReasonAt: number
+  readonly pendingApprovalIds: readonly string[]
+  readonly pendingAnonymousApprovals: number
+  readonly compactionOverflow: boolean
+  readonly lastCompactionSettledAt: number
   readonly tokBuf: number
   readonly tokWindowStart: number
   readonly contextWindow: number
   readonly contextTokens: number
   readonly todoDone: number
   readonly todoTotal: number
-  readonly todoInProgress: number
   readonly jobs: readonly ActivityJob[]
   readonly subagents: readonly ActivitySubagent[]
   readonly teamMembers: readonly ActivityTeamMember[]
@@ -227,6 +249,7 @@ interface TrackerSnapshotShape {
   readonly taskTokens: number
   readonly taskSubagentCount: number
   readonly taskMaxStreak: number
+  readonly cumulativeActiveMs: number
 }
 
 /** Format one tool into its display fragment (`跑个命令 npm test`). */
@@ -255,11 +278,29 @@ function durationLabel(ms: number): string {
   return ms < 1000 ? `${Math.max(0, Math.floor(ms))}ms` : fmtDuration(ms)
 }
 
-/** Simple non-ANSI string shortener by grapheme count. */
+/** Shared grapheme segmenter so ZWJ emoji and variation-selector clusters are never split. */
+const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+/** Grapheme- and display-column-safe non-ANSI string shortener. */
 function shorten(value: string, limit: number): string {
-  const graphemes = Array.from(value)
-  if (graphemes.length <= limit) return value
-  return `${graphemes.slice(0, Math.max(0, limit - 1)).join('')}…`
+  if (limit <= 0) return ''
+  let totalWidth = 0
+  const segments: Array<{ readonly text: string; readonly width: number }> = []
+  for (const { segment } of graphemeSegmenter.segment(value)) {
+    const width = graphemeWidth(segment)
+    totalWidth += width
+    segments.push({ text: segment, width })
+  }
+  if (totalWidth <= limit) return value
+  const budget = Math.max(0, limit - 1)
+  let used = 0
+  let out = ''
+  for (const { text, width } of segments) {
+    if (used + width > budget) break
+    out += text
+    used += width
+  }
+  return `${out}…`
 }
 
 /**
@@ -303,7 +344,7 @@ export function detailFor(toolName: string, args: Readonly<Record<string, unknow
   const normalized = toolName.toLowerCase()
   if (normalized === 'mcp' || normalized.startsWith('mcp__') || normalized.includes('__')) {
     const action = pickString('action', 'tool', 'server', 'connect', 'describe')
-    return shorten(action, limit)
+    if (action.length > 0) return shorten(action, limit)
   }
   const path = pickString('path', 'file', 'file_path', 'filepath', 'target')
   if (path.length > 0) return shorten(path, limit)
@@ -362,10 +403,16 @@ export class ActivityTracker {
   private turnTokens = 0
   /** Completion prefix drawn ONCE at turn end so the done line stays stable. */
   private donePrefix = t('done-prefix')
+  /** Language `donePrefix` was drawn in; triggers pure re-derivation on `/lang` flip. */
+  private donePrefixLang: Lang = langNow()
+  /** Whether the most recently ended turn failed (error turn-end or failed last tool). */
+  private lastTurnFailed = false
   /** One-off copy pinned by an external event (interrupt / model switch /
    *  compaction / work reminder), shown until it expires. */
   private pendingPhrase: string | null = null
   private pendingUntil = 0
+  private pendingKind: PendingKind | null = null
+  private pendingLang: Lang | null = null
   /** Git branch of the session cwd (fed by the host, best-effort). */
   private gitBranch: string | undefined
   /** Last model route announced, so a repeated selection stays quiet. */
@@ -386,6 +433,14 @@ export class ActivityTracker {
   private waitingReason: WaitingReason | undefined
   /** When the current stall began (seeds its copy; 0 with no stall). */
   private waitingReasonAt = 0
+  /** Pending approval requests keyed by id (prevents premature clear on concurrent asks). */
+  private pendingApprovalIds = new Set<string>()
+  /** Pending approval asks that carried no request id. */
+  private pendingAnonymousApprovals = 0
+  /** Whether the active compaction was triggered by context overflow. */
+  private compactionOverflow = false
+  /** Timestamp of the last checkpoint-settled compaction (dedupes paired `compaction/end`). */
+  private lastCompactionSettledAt = 0
   /** Streaming token estimate for the tps prefix. */
   private tokBuf = 0
   private tokWindowStart = 0
@@ -396,7 +451,6 @@ export class ActivityTracker {
   /** Whole current todo list counts from the latest `todo/write`. */
   private todoDone = 0
   private todoTotal = 0
-  private todoInProgress = 0
   /** Live background jobs keyed by job id. */
   private jobs = new Map<string, ActivityJob>()
   /** Direct child sessions announced by `subagent/catalog`, keyed by child id. */
@@ -428,6 +482,8 @@ export class ActivityTracker {
   private taskTokens = 0
   private taskSubagentCount = 0
   private taskMaxStreak = 0
+  /** Cumulative active time across completed tasks in this session (drives `workRemindAt`). */
+  private cumulativeActiveMs = 0
 
   /**
    * @param config - Behavioral knobs.
@@ -447,8 +503,7 @@ export class ActivityTracker {
       // event; close the task at this point so its timer cannot run forever.
       if (this.taskStartedAt > 0 && !this.taskClosed
         && this.queueNextTurn + this.queueNextStep === 0) {
-        this.taskClosed = true
-        this.taskEndedAt = this.now()
+        this.closeTask(this.now())
       }
       // The turn end already moved us to the done phase; idle only clears the
       // lingering done card after its display window.
@@ -469,6 +524,8 @@ export class ActivityTracker {
     if ((this.config.features ?? {}).continuePhrases === false) return
     this.pendingPhrase = continuePhrase()
     this.pendingUntil = this.now() + PENDING_MS
+    this.pendingKind = { kind: 'interrupt' }
+    this.pendingLang = langNow()
   }
 
   /**
@@ -488,19 +545,38 @@ export class ActivityTracker {
     if (quip !== null) {
       this.pendingPhrase = quip
       this.pendingUntil = this.now() + PENDING_MS
+      this.pendingKind = { kind: 'model', modelId }
+      this.pendingLang = langNow()
     }
   }
 
   /** A context compaction finished (or overflowed): quip about it. */
   onCompact(kind: 'done' | 'overflow'): void {
-    // The compaction stall (if any) is over either way.
-    if (this.waitingReason === 'compaction') this.clearWaitingReason()
+    this.handleCompact(kind, false, this.now())
+  }
+
+  private handleCompact(kind: 'done' | 'overflow', fromEnd: boolean, at: number): void {
+    const wasCompacting = this.waitingReason === 'compaction'
+    const effectiveKind: 'done' | 'overflow' =
+      kind === 'overflow' || this.compactionOverflow ? 'overflow' : 'done'
+    this.compactionOverflow = false
+    if (wasCompacting) this.clearWaitingReason()
+    // Summarizing compactions emit `user/message (compact-checkpoint)` right
+    // before `compaction/end`. Avoid re-rolling the quip on the trailing end
+    // marker when the checkpoint just settled it.
+    if (fromEnd && !wasCompacting && this.lastCompactionSettledAt > 0
+      && at - this.lastCompactionSettledAt <= PENDING_MS) {
+      return
+    }
+    if (!fromEnd) this.lastCompactionSettledAt = at
     // The old provider sample priced a surface that no longer exists; hide the
     // context badge until the next request reports a fresh usage sample.
     this.contextTokens = 0
     if (!this.config.phrases) return
-    this.pendingPhrase = kind === 'overflow' ? overflowPhrase() : compactPhrase()
+    this.pendingPhrase = effectiveKind === 'overflow' ? overflowPhrase() : compactPhrase()
     this.pendingUntil = this.now() + PENDING_MS
+    this.pendingKind = { kind: 'compact', compactKind: effectiveKind }
+    this.pendingLang = langNow()
   }
 
   /** Feed the session cwd's git branch (best-effort, host-resolved). */
@@ -517,6 +593,39 @@ export class ActivityTracker {
     switch (event.kind) {
       case 'turn-start': {
         const at = event.at
+        const unclosedPriorTurn = this.turnStartedAt > 0 && this.phase !== 'idle' && this.phase !== 'done'
+        if (unclosedPriorTurn) {
+          if (this.queueNextTurn + this.queueNextStep > 0) {
+            // An unclosed turn with queued input continues the same task: fold
+            // its elapsed work before resetting per-turn counters.
+            if (this.activeTools.size > 0) {
+              for (const tool of this.activeTools.values()) {
+                this.toolMs += Math.max(0, at - tool.startedAt)
+              }
+              this.activeTools.clear()
+            } else if (this.phase === 'thinking' || this.phase === 'waiting') {
+              this.thinkingMs += Math.max(0, at - this.thinkingStartedAt)
+            }
+            if (this.taskStartedAt === 0) {
+              this.taskStartedAt = this.turnStartedAt
+              this.taskTurnCount = 1
+            }
+            this.taskThinkingMs += this.thinkingMs
+            this.taskToolMs += this.toolMs
+            this.taskToolCount += this.toolCount
+            this.taskTokens += this.turnTokens
+            this.taskSubagentCount += this.subagentCount
+            this.taskMaxStreak = Math.max(this.taskMaxStreak, this.maxStreak)
+          } else if (this.taskStartedAt > 0 && !this.taskClosed) {
+            // Crash / partial log with no queued interjection: close the
+            // orphaned task using only already-measured work so a later turn
+            // starts fresh instead of inheriting a multi-hour crash gap.
+            const measuredMs = this.taskThinkingMs + this.taskToolMs + this.thinkingMs + this.toolMs
+            this.taskClosed = true
+            this.taskEndedAt = this.taskStartedAt + measuredMs
+            this.cumulativeActiveMs += Math.max(0, measuredMs)
+          }
+        }
         // A turn begins either a new task or a continuation of the current one.
         // The durable queue is the boundary: input queued while a turn was
         // running keeps the task open across the turn break; a turn that ended
@@ -541,6 +650,7 @@ export class ActivityTracker {
         this.toolMs = 0
         this.toolCount = 0
         this.turnTokens = 0
+        this.lastTurnFailed = false
         this.activeTools.clear()
         this.doneQueue = []
         this.waitingFirstToken = true
@@ -584,15 +694,9 @@ export class ActivityTracker {
         this.promoteFirstToken(at)
         // Streaming token estimate for the tps prefix (pi parity).
         this.tokBuf += estimateTokens(event.text)
-        // Only VISIBLE output narrates. The injected contract asks for the `⏵`
-        // line at the beginning of the *response body*, and the durable path
-        // (`assistant-settled`) already reads text blocks only — folding
-        // reasoning deltas in here made the line quote the model's private
-        // thinking back at the user. Reported live: the status line showed a
-        // half sentence from reasoning, because thinking about this very
-        // format means writing `⏵` about it.
-        if (event.stream !== 'text') return
-        this.recentStream = (this.recentStream + event.text).slice(-STREAM_BUFFER_CHARS)
+        // Only VISIBLE output narrates (and only when `narrate !== false`).
+        if (this.config.narrate === false || event.stream !== 'text') return
+        this.recentStream = trimStreamBuffer(this.recentStream + event.text, STREAM_BUFFER_CHARS)
         const narration = extractNarration(this.recentStream)
         if (narration !== null) this.narratedText = narration
         return
@@ -619,13 +723,15 @@ export class ActivityTracker {
           const promptTokens = usage.inputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
           if (promptTokens > 0) this.contextTokens = promptTokens
         }
+        // A settled assistant message proves any retry backoff resolved.
+        if (this.waitingReason === 'retry') this.clearWaitingReason()
         // A settled message proves tokens existed, so a fold (or replay) that
         // never saw the frames still leaves the waiting pool: the first token
         // really happened, just earlier than this event's timestamp.
         this.promoteFirstToken(event.at)
         // The settled text is where a projection (or a replayed log) recovers
         // the narration: frames are live-only, this event is durable.
-        if (event.text !== undefined) {
+        if (this.config.narrate !== false && event.text !== undefined) {
           const narration = extractNarration(event.text)
           if (narration !== null) {
             this.narratedText = narration
@@ -636,6 +742,7 @@ export class ActivityTracker {
       }
       case 'tool-start': {
         const at = event.at
+        if (this.waitingReason === 'retry') this.clearWaitingReason()
         if (this.phase === 'thinking' || this.phase === 'waiting') {
           this.thinkingMs += at - this.thinkingStartedAt
         }
@@ -649,12 +756,14 @@ export class ActivityTracker {
         if (this.streak > this.maxStreak) this.maxStreak = this.streak
         if (/^(?:subagent|agent|task)$/i.test(event.name)) this.subagentCount += 1
         const parsed = parseArguments(event.arguments)
+        const actionLang = langNow()
         const action = this.config.phrases ? actionFor(event.name, this.customActions) : event.name
         const detail = detailFor(event.name, parsed, this.config.detailLimit)
         const active: ActiveTool = {
           callId: event.callId,
           name: event.name,
           action,
+          actionLang,
           detail,
           isGit: isGitTool(event.name, parsed),
           startedAt: at,
@@ -675,7 +784,9 @@ export class ActivityTracker {
         this.toolCount += 1
         this.lastToolEndAt = at
         this.doneQueue.push({
+          name: active.name,
           action: active.action,
+          ...(active.actionLang === undefined ? {} : { actionLang: active.actionLang }),
           detail: active.detail,
           failed: active.failed,
           endedAt: at,
@@ -686,12 +797,15 @@ export class ActivityTracker {
         })
         if (this.doneQueue.length > DONE_QUEUE_MAX) this.doneQueue.shift()
         this.activeTools.delete(callId)
-        // An approval-parked tool resolved the moment it settled.
-        if (this.waitingReason === 'approval') this.clearWaitingReason()
+        // An approval-parked tool resolved the moment it settled (when no other
+        // concurrent approvals remain open).
         if (this.activeTools.size === 0) {
+          if (this.waitingReason === 'approval') this.clearWaitingReason()
           // Back to thinking (or a trailing done card if the turn just closed).
           this.setPhase('thinking', at)
           this.thinkingStartedAt = at
+        } else if (this.waitingReason === 'approval' && this.pendingApprovalCount() <= 1) {
+          this.clearWaitingReason()
         }
         return
       }
@@ -701,7 +815,6 @@ export class ActivityTracker {
       case 'todo-write':
         this.todoDone = event.counts.done
         this.todoTotal = event.counts.total
-        this.todoInProgress = event.counts.inProgress
         return
       case 'job-start':
         this.jobs.set(event.job.id, event.job)
@@ -712,11 +825,29 @@ export class ActivityTracker {
       case 'subagent-catalog':
         this.subagents.set(event.subagent.id, event.subagent)
         return
+      case 'subagent-end':
+        this.subagents.delete(event.subagentId)
+        this.teamMembers.delete(event.subagentId)
+        return
       case 'team-member':
-        this.teamMembers.set(event.member.id, event.member)
+        if (
+          event.member.phase === 'stopped'
+          || event.member.phase === 'shutdown'
+          || event.member.phase === 'removed'
+          || event.member.phase === 'completed'
+        ) {
+          this.teamMembers.delete(event.member.id)
+          this.subagents.delete(event.member.id)
+        } else {
+          this.teamMembers.set(event.member.id, event.member)
+        }
         return
       case 'team-task':
-        this.teamTasks.set(event.task.id, event.task)
+        if (event.task.status === 'deleted') {
+          this.teamTasks.delete(event.task.id)
+        } else {
+          this.teamTasks.set(event.task.id, event.task)
+        }
         return
       case 'goal-change':
         this.goal = event.goal
@@ -733,8 +864,7 @@ export class ActivityTracker {
         // Once the visible turn is done and the queue is empty, close the task.
         if (this.phase === 'done' && this.queueNextTurn + this.queueNextStep === 0
           && this.taskStartedAt > 0 && !this.taskClosed) {
-          this.taskClosed = true
-          this.taskEndedAt = event.at
+          this.closeTask(event.at)
         }
         return
       }
@@ -750,8 +880,8 @@ export class ActivityTracker {
           this.thinkingMs += Math.max(0, at - this.thinkingStartedAt)
         }
         // Aggregate this turn into the task summary. A turn is only a task
-        // boundary when no next-turn input is waiting: that queue is precisely
-        // what an interjection during the running turn produces.
+        // boundary when no queued input remains: that queue is precisely what
+        // an interjection during the running turn produces.
         if (this.taskStartedAt === 0) {
           this.taskStartedAt = this.turnStartedAt || at
           this.taskTurnCount = 1
@@ -762,17 +892,21 @@ export class ActivityTracker {
         this.taskTokens += this.turnTokens
         this.taskSubagentCount += this.subagentCount
         this.taskMaxStreak = Math.max(this.taskMaxStreak, this.maxStreak)
-        if (this.queueNextTurn === 0) {
-          this.taskClosed = true
-          this.taskEndedAt = at
+        // A cancelled/interrupted turn drops any leftover steering `next-step`
+        // messages from that turn so the unified queue check can close cleanly.
+        if (event.interrupted === true) this.queueNextStep = 0
+        if (this.queueNextTurn + this.queueNextStep === 0) {
+          this.closeTask(at)
         }
         // Draw the completion prefix ONCE so repeated renders of the done line
-        // stay stable (a fresh random per render would make it flicker). The
-        // pools are language-aware, so the line matches the language the turn
-        // ended in.
+        // stay stable (a fresh random per render would make it flicker). Record
+        // the language so a `/lang` flip while `done` re-derives cleanly.
         const lastTool = this.doneQueue.at(-1)
+        const endedFailed = event.failed === true || lastTool?.failed === true
+        this.lastTurnFailed = endedFailed
+        this.donePrefixLang = langNow()
         if (this.config.phrases) {
-          this.donePrefix = lastTool?.failed
+          this.donePrefix = endedFailed
             ? ((this.config.features ?? {}).failPhrases !== false ? failPhrase() : t('done-prefix'))
             : donePhrase()
         } else {
@@ -787,14 +921,43 @@ export class ActivityTracker {
         this.onModelSwitch(event.model)
         return
       case 'compaction':
-        this.onCompact(event.overflow === true ? 'overflow' : 'done')
+        this.handleCompact(event.overflow === true ? 'overflow' : 'done', event.fromEnd === true, event.at)
         return
       case 'waiting-reason':
+        if (event.reason === 'approval') {
+          if (event.requestId !== undefined) this.pendingApprovalIds.add(event.requestId)
+          else this.pendingAnonymousApprovals += 1
+        }
+        if (event.reason === 'compaction' && event.overflow === true) {
+          this.compactionOverflow = true
+        }
         this.waitingReason = event.reason
         this.waitingReasonAt = event.at
         return
       case 'waiting-cleared':
-        this.clearWaitingReason()
+        if (event.reason === 'compaction') {
+          this.compactionOverflow = false
+          if (this.waitingReason === 'compaction') {
+            if (this.pendingApprovalCount() > 0) {
+              this.waitingReason = 'approval'
+              this.waitingReasonAt = event.at
+            } else {
+              this.clearWaitingReason()
+            }
+          }
+          return
+        }
+        if (event.requestId !== undefined) {
+          this.pendingApprovalIds.delete(event.requestId)
+        } else if (this.pendingAnonymousApprovals > 0) {
+          this.pendingAnonymousApprovals -= 1
+        } else if (this.pendingApprovalIds.size > 0) {
+          const first = this.pendingApprovalIds.values().next().value
+          if (first !== undefined) this.pendingApprovalIds.delete(first)
+        }
+        if (this.waitingReason !== 'approval' || this.pendingApprovalCount() === 0) {
+          this.clearWaitingReason()
+        }
         return
       case 'agent-status':
         this.onAgentStatus(event.status)
@@ -841,13 +1004,15 @@ export class ActivityTracker {
         }
       case 'done': {
         const summary = this.doneSummary(nowMs)
+        const doneToolCount = this.taskStartedAt > 0 ? this.taskToolCount : this.toolCount
         return {
           phase: 'done',
           line: summary.line,
-          toolCount: this.toolCount,
+          toolCount: doneToolCount,
           turnElapsedMs: this.turnElapsedMs(nowMs),
           phaseStartedAt: this.phaseStartedAt,
           ...(summary.phrase === undefined ? {} : { phrase: summary.phrase }),
+          ...(this.lastTurnFailed ? { failed: true } : {}),
         }
       }
       case 'tool': {
@@ -855,7 +1020,8 @@ export class ActivityTracker {
         if (tool === undefined) {
           return this.renderThinking(nowMs)
         }
-        const fragment = toolFragment(tool)
+        const action = this.toolActionLabel(tool.name, tool.action, tool.actionLang, tool.startedAt)
+        const fragment = toolFragment({ action, detail: tool.detail })
         // Same granularity as the settled line: a fast tool's counter would
         // otherwise sit at `0s` for its whole (measured 87 ms median) life.
         const elapsed = durationLabel(Math.max(0, nowMs - tool.startedAt))
@@ -879,13 +1045,14 @@ export class ActivityTracker {
         return {
           phase: 'tool',
           line,
-          label: tool.action,
+          label: action,
           detail: tool.detail,
           ...(narration === null ? (opening === '' ? {} : { phrase: opening }) : { phrase: narration }),
           toolCount: this.toolCount,
           turnElapsedMs: this.turnElapsedMs(nowMs),
           phaseStartedAt: this.phaseStartedAt,
           toolStartedAt: tool.startedAt,
+          ...(this.waitingReason === undefined ? {} : { stalled: this.waitingReason }),
         }
       }
       case 'waiting':
@@ -915,11 +1082,23 @@ export class ActivityTracker {
     return feature === 'context' ? true : this.config.mode !== 'minimal'
   }
 
+  /** Active Agent Team member count across historical `team/member` and 0.2.2+ continuable children. */
+  private activeTeamCount(): number {
+    const ids = new Set<string>()
+    for (const member of this.teamMembers.values()) {
+      if (member.phase === 'active') ids.add(member.id)
+    }
+    for (const sub of this.subagents.values()) {
+      if (sub.mode === 'continuable') ids.add(sub.id)
+    }
+    return ids.size
+  }
+
   /** Compose the compact HUD badges for one phase. */
   private hudSuffix(phase: ActivityPhase): string {
     const zh = langNow() === 'zh'
     const badges: string[] = []
-    const teamActive = [...this.teamMembers.values()].filter(member => member.phase === 'active').length
+    const teamActive = this.activeTeamCount()
 
     if (this.hudOn('context') && this.contextWindow > 0 && this.contextTokens > 0) {
       const percent = Math.min(999, Math.round((this.contextTokens / this.contextWindow) * 100))
@@ -940,6 +1119,18 @@ export class ActivityTracker {
       badges.push(zh ? `${teamActive} 团队` : `${teamActive} team`)
     } else if (this.hudOn('subagents') && this.subagents.size > 0) {
       badges.push(zh ? `${this.subagents.size} 子代理` : `${this.subagents.size} sub`)
+    }
+    if (this.hudOn('team') && this.teamTasks.size > 0) {
+      let done = 0
+      let total = 0
+      for (const task of this.teamTasks.values()) {
+        if (task.status === 'deleted') continue
+        total += 1
+        if (task.status === 'completed') done += 1
+      }
+      if (total > 0) {
+        badges.push(zh ? `${done}/${total} 团队任务` : `${done}/${total} team ${total === 1 ? 'task' : 'tasks'}`)
+      }
     }
     if (this.hudOn('goal') && this.goal !== undefined && this.goal.phase !== 'complete') {
       const rounds = this.goal.maxRounds > 0 ? `${this.goal.rounds}/${this.goal.maxRounds}` : `${this.goal.rounds}`
@@ -985,8 +1176,8 @@ export class ActivityTracker {
       thinkingMs: this.thinkingMs,
       toolMs: this.toolMs,
       toolCount: this.toolCount,
-      activeTools: [...this.activeTools.values()],
-      doneQueue: this.doneQueue,
+      activeTools: [...this.activeTools.values()].map(tool => ({ ...tool })),
+      doneQueue: this.doneQueue.map(tool => ({ ...tool })),
       thinkingPhases: this.thinkingPhases,
       firstToolStartedAt: this.firstToolStartedAt,
       waitingFirstToken: this.waitingFirstToken,
@@ -996,8 +1187,12 @@ export class ActivityTracker {
       recentStream: this.recentStream,
       turnTokens: this.turnTokens,
       donePrefix: this.donePrefix,
+      donePrefixLang: this.donePrefixLang,
+      lastTurnFailed: this.lastTurnFailed,
       pendingPhrase: this.pendingPhrase,
       pendingUntil: this.pendingUntil,
+      pendingKind: this.pendingKind,
+      pendingLang: this.pendingLang,
       gitBranch: this.gitBranch ?? null,
       model: this.model ?? null,
       streak: this.streak,
@@ -1006,18 +1201,21 @@ export class ActivityTracker {
       subagentCount: this.subagentCount,
       waitingReason: this.waitingReason ?? null,
       waitingReasonAt: this.waitingReasonAt,
+      pendingApprovalIds: [...this.pendingApprovalIds],
+      pendingAnonymousApprovals: this.pendingAnonymousApprovals,
+      compactionOverflow: this.compactionOverflow,
+      lastCompactionSettledAt: this.lastCompactionSettledAt,
       tokBuf: this.tokBuf,
       tokWindowStart: this.tokWindowStart,
       contextWindow: this.contextWindow,
       contextTokens: this.contextTokens,
       todoDone: this.todoDone,
       todoTotal: this.todoTotal,
-      todoInProgress: this.todoInProgress,
-      jobs: [...this.jobs.values()],
-      subagents: [...this.subagents.values()],
-      teamMembers: [...this.teamMembers.values()],
-      teamTasks: [...this.teamTasks.values()],
-      goal: this.goal ?? null,
+      jobs: [...this.jobs.values()].map(job => ({ ...job })),
+      subagents: [...this.subagents.values()].map(sub => ({ ...sub })),
+      teamMembers: [...this.teamMembers.values()].map(member => ({ ...member })),
+      teamTasks: [...this.teamTasks.values()].map(task => ({ ...task })),
+      goal: this.goal === undefined ? null : { ...this.goal },
       planActive: this.planActive,
       queueNextTurn: this.queueNextTurn,
       queueNextStep: this.queueNextStep,
@@ -1031,6 +1229,7 @@ export class ActivityTracker {
       taskTokens: this.taskTokens,
       taskSubagentCount: this.taskSubagentCount,
       taskMaxStreak: this.taskMaxStreak,
+      cumulativeActiveMs: this.cumulativeActiveMs,
     }
     return data
   }
@@ -1090,8 +1289,12 @@ export class ActivityTracker {
     tracker.recentStream = data.recentStream
     tracker.turnTokens = data.turnTokens
     tracker.donePrefix = data.donePrefix
+    tracker.donePrefixLang = data.donePrefixLang ?? 'zh'
+    tracker.lastTurnFailed = data.lastTurnFailed === true
     tracker.pendingPhrase = data.pendingPhrase
     tracker.pendingUntil = data.pendingUntil
+    tracker.pendingKind = data.pendingKind ? { ...data.pendingKind } : null
+    tracker.pendingLang = data.pendingLang ?? null
     tracker.gitBranch = data.gitBranch ?? undefined
     tracker.model = data.model ?? undefined
     tracker.streak = data.streak
@@ -1100,18 +1303,21 @@ export class ActivityTracker {
     tracker.subagentCount = data.subagentCount
     tracker.waitingReason = data.waitingReason ?? undefined
     tracker.waitingReasonAt = data.waitingReasonAt
+    tracker.pendingApprovalIds = new Set(data.pendingApprovalIds ?? [])
+    tracker.pendingAnonymousApprovals = data.pendingAnonymousApprovals ?? 0
+    tracker.compactionOverflow = data.compactionOverflow === true
+    tracker.lastCompactionSettledAt = data.lastCompactionSettledAt ?? 0
     tracker.tokBuf = data.tokBuf
     tracker.tokWindowStart = data.tokWindowStart
     tracker.contextWindow = data.contextWindow ?? 0
     tracker.contextTokens = data.contextTokens ?? 0
     tracker.todoDone = data.todoDone ?? 0
     tracker.todoTotal = data.todoTotal ?? 0
-    tracker.todoInProgress = data.todoInProgress ?? 0
     tracker.jobs = new Map((data.jobs ?? []).map(job => [job.id, { ...job }]))
     tracker.subagents = new Map((data.subagents ?? []).map(subagent => [subagent.id, { ...subagent }]))
     tracker.teamMembers = new Map((data.teamMembers ?? []).map(member => [member.id, { ...member }]))
     tracker.teamTasks = new Map((data.teamTasks ?? []).map(task => [task.id, { ...task }]))
-    tracker.goal = data.goal ?? undefined
+    tracker.goal = data.goal ? { ...data.goal } : undefined
     tracker.planActive = data.planActive === true
     tracker.queueNextTurn = data.queueNextTurn ?? 0
     tracker.queueNextStep = data.queueNextStep ?? 0
@@ -1125,6 +1331,7 @@ export class ActivityTracker {
     tracker.taskTokens = data.taskTokens ?? 0
     tracker.taskSubagentCount = data.taskSubagentCount ?? 0
     tracker.taskMaxStreak = data.taskMaxStreak ?? 0
+    tracker.cumulativeActiveMs = data.cumulativeActiveMs ?? 0
     return tracker
   }
 
@@ -1153,6 +1360,9 @@ export class ActivityTracker {
       case 'idle':
         return undefined
       case 'done': {
+        // Minimal mode (`phrases: false`) skips the temporary tool fragment and
+        // renders the final summary immediately, so it needs no wake-up.
+        if (!this.config.phrases) return undefined
         // The done line shows the last tool's fragment for a short window and
         // then the summary; after that it is static until the next turn.
         const last = this.doneQueue.at(-1)
@@ -1163,34 +1373,50 @@ export class ActivityTracker {
       case 'tool': {
         const tool = this.primaryTool()
         // `render` falls back to the thinking line when no tool is tracked.
-        if (tool === undefined) return this.liveWakeAt(nowMs, this.thinkingStartedAt)
+        if (tool === undefined) {
+          return this.liveWakeAt(nowMs, this.taskStartedAt || this.turnStartedAt)
+        }
+        const openingWakeAt = this.config.phrases && this.firstToolStartedAt > 0
+          && nowMs < this.firstToolStartedAt + TOOL_OPENING_MS
+          ? this.firstToolStartedAt + TOOL_OPENING_MS
+          : undefined
         return minWake(
           secondBoundary(tool.startedAt, nowMs),
+          openingWakeAt,
           this.narrationWakeAt(nowMs),
           this.tpsWakeAt(nowMs),
         )
       }
       case 'waiting':
       case 'thinking':
-        return this.liveWakeAt(nowMs, this.turnStartedAt)
+        return this.liveWakeAt(nowMs, this.taskStartedAt || this.turnStartedAt)
     }
   }
 
   /**
-   * Wake instant for a live phase that displays the turn's elapsed second: the
-   * next whole second, whichever of the other displayed windows closes first,
-   * and the phrase rotation — or the expiry of a one-off quip, which the render
-   * after it replaces.
+   * Wake instant for a live phase that displays the task/turn elapsed second:
+   * the next whole second, whichever of the other displayed windows closes
+   * first (settled tool linger, narration, tok/s), and phrase rotation / quip
+   * expiry.
    * @param nowMs - Wall-clock instant to measure from.
-   * @param elapsedFrom - Instant the displayed second counter counts from.
+   * @param elapsedFrom - Instant the displayed second counter counts from (0 if no turn yet).
    */
   private liveWakeAt(nowMs: number, elapsedFrom: number): number | undefined {
     return minWake(
-      secondBoundary(elapsedFrom, nowMs),
+      elapsedFrom > 0 ? secondBoundary(elapsedFrom, nowMs) : undefined,
+      this.settledToolWakeAt(nowMs),
       this.rotationWakeAt(nowMs),
       this.narrationWakeAt(nowMs),
       this.tpsWakeAt(nowMs),
     )
+  }
+
+  /** When the lingering settled-tool line expires, if one is currently shown. */
+  private settledToolWakeAt(nowMs: number): number | undefined {
+    const last = this.doneQueue.at(-1)
+    if (last === undefined) return undefined
+    const endAt = last.endedAt + TOOL_LINGER_MS
+    return nowMs >= last.endedAt && nowMs < endAt ? endAt : undefined
   }
 
   /** When the displayed phrase is replaced: a rotation, or a quip expiring. */
@@ -1220,11 +1446,11 @@ export class ActivityTracker {
   }
 
   private renderThinking(nowMs: number): ActivityState {
-    const thinkingMs = this.phase === 'waiting'
-      ? 0
-      : this.thinkingMs + Math.max(0, nowMs - this.thinkingStartedAt)
-    const elapsed = fmtDuration(this.taskElapsedMs(nowMs))
-    const elapsedLine = t('line-elapsed', { elapsed })
+    const hasTurn = this.taskStartedAt > 0 || this.turnStartedAt > 0
+    const elapsedSuffix = hasTurn
+      ? ` · ${t('line-elapsed', { elapsed: fmtDuration(this.taskElapsedMs(nowMs)) })}`
+      : ''
+    const stalledField = this.waitingReason === undefined ? {} : { stalled: this.waitingReason }
     // A tool that just settled keeps its own copy on screen for a beat. Measured
     // on real sessions: the median tool lasts 87 ms and 73% last under 500 ms, so
     // without this the tool line is a single frame nobody can read. It outranks
@@ -1236,11 +1462,12 @@ export class ActivityTracker {
     if (narration !== null) {
       return {
         phase: this.phase,
-        line: `⏵ ${narration} · ${elapsedLine}`,
+        line: `⏵ ${narration}${elapsedSuffix}`,
         phrase: narration,
         toolCount: this.toolCount,
         turnElapsedMs: this.turnElapsedMs(nowMs),
         phaseStartedAt: this.phaseStartedAt,
+        ...stalledField,
       }
     }
     // A stall outranks the copy pools (and survives minimal mode): the pool
@@ -1250,11 +1477,12 @@ export class ActivityTracker {
     if (stall !== null) {
       return {
         phase: this.phase,
-        line: `${stall} · ${elapsedLine}`,
+        line: `${stall}${elapsedSuffix}`,
         phrase: stall,
         toolCount: this.toolCount,
         turnElapsedMs: this.turnElapsedMs(nowMs),
         phaseStartedAt: this.phaseStartedAt,
+        ...stalledField,
       }
     }
     if (this.config.phrases) {
@@ -1270,46 +1498,65 @@ export class ActivityTracker {
       const tps = this.tpsPrefix(nowMs)
       return {
         phase: this.phase,
-        line: `${tps}${phrase} · ${elapsedLine}`,
+        line: `${tps}${phrase}${elapsedSuffix}`,
         phrase,
         toolCount: this.toolCount,
         turnElapsedMs: this.turnElapsedMs(nowMs),
         phaseStartedAt: this.phaseStartedAt,
+        ...stalledField,
       }
     }
     const label = this.phase === 'waiting' ? t('waiting-label') : t('thinking-label')
     return {
       phase: this.phase,
-      line: `${label} · ${elapsedLine}`,
+      line: `${label}${elapsedSuffix}`,
       label,
       toolCount: this.toolCount,
       turnElapsedMs: this.turnElapsedMs(nowMs),
       phaseStartedAt: this.phaseStartedAt,
+      ...stalledField,
     }
   }
 
   /**
    * The live facts a projection cannot fold, when any.
    *
-   * A projection folds DURABLE events only, but two things the line displays
-   * are born on live stream frames: the `⏵` narration, and — the one this
-   * exists for — **that the first token already arrived**. Without the latter
-   * a projected line sits in the waiting pool for the entire generation (the
-   * frames never fold on the current host line), telling the user "still
-   * queuing" while the model has been writing for a minute. A live host hands
-   * both over per read (see `ActivityProjectionOptions.live`).
+   * A projection folds DURABLE events only, but three things the line displays
+   * are born on live stream frames: the `⏵` narration, **that the first token
+   * already arrived**, and the live token-rate window (`tokBuf`/`tokWindowStart`).
+   * A live host hands them over per read (see `ActivityProjectionOptions.live`).
    */
   liveState(): {
     readonly narration?: string
     readonly lastChunkAt?: number
     readonly firstTokenAt?: number
+    readonly tokBuf?: number
+    readonly tokWindowStart?: number
   } {
-    const overlay: { narration?: string; lastChunkAt?: number; firstTokenAt?: number } = {}
+    const overlay: {
+      narration?: string
+      lastChunkAt?: number
+      firstTokenAt?: number
+      tokBuf?: number
+      tokWindowStart?: number
+    } = {}
     if (this.narratedText !== null) {
       overlay.narration = this.narratedText
       overlay.lastChunkAt = this.lastChunkAt
     }
-    if (this.firstTokenAt > 0) overlay.firstTokenAt = this.firstTokenAt
+    if (this.firstTokenAt > 0) {
+      overlay.firstTokenAt = this.firstTokenAt
+      if (overlay.lastChunkAt === undefined && this.lastChunkAt > 0) {
+        overlay.lastChunkAt = this.lastChunkAt
+      }
+    }
+    if (this.tokBuf > 0) {
+      overlay.tokBuf = this.tokBuf
+      overlay.tokWindowStart = this.tokWindowStart
+      if (overlay.lastChunkAt === undefined && this.lastChunkAt > 0) {
+        overlay.lastChunkAt = this.lastChunkAt
+      }
+    }
     return Object.keys(overlay).length > 0 ? overlay : {}
   }
 
@@ -1327,20 +1574,34 @@ export class ActivityTracker {
    * Apply the live host's facts to a (restored) projected copy.
    *
    * The state itself never changes — the overlay paints a throwaway render:
-   * the narration when the host has one, and the first-token promotion when
-   * the host has seen output the fold could not see.
+   * the narration when the host has one, the first-token promotion (clearing
+   * any prior stall that predates the live output), and live token-rate counters.
    * @param live - What the live host knows (any subset).
    */
   applyLiveState(live: {
     narration?: string
     lastChunkAt?: number
     firstTokenAt?: number
+    tokBuf?: number
+    tokWindowStart?: number
   }): void {
-    if (live.narration !== undefined && live.lastChunkAt !== undefined) {
+    if (this.config.narrate !== false && live.narration !== undefined && live.lastChunkAt !== undefined) {
       this.narratedText = live.narration
       this.lastChunkAt = live.lastChunkAt
+    } else if (live.lastChunkAt !== undefined && live.lastChunkAt > this.lastChunkAt) {
+      this.lastChunkAt = live.lastChunkAt
     }
-    if (live.firstTokenAt !== undefined) this.promoteFirstToken(live.firstTokenAt)
+    if (live.firstTokenAt !== undefined) {
+      const liveTokenAt = Math.max(live.firstTokenAt, live.lastChunkAt ?? 0)
+      if (this.waitingReason !== undefined && liveTokenAt >= this.waitingReasonAt) {
+        this.clearWaitingReason()
+      }
+      this.promoteFirstToken(live.firstTokenAt)
+    }
+    if (live.tokBuf !== undefined && live.tokBuf > 0) {
+      this.tokBuf = live.tokBuf
+      if (live.tokWindowStart !== undefined) this.tokWindowStart = live.tokWindowStart
+    }
   }
 
   /**
@@ -1388,30 +1649,56 @@ export class ActivityTracker {
   }
 
   /**
+   * Resolve a tool's display verb in the active language without mutating state.
+   * If `/lang` flipped mid-tool or while lingering, re-derive deterministically
+   * from the tool name and timestamp so no stale-language copy sticks around.
+   */
+  private toolActionLabel(name: string, action: string, actionLang: Lang | undefined, seed: number): string {
+    if (!this.config.phrases) return name
+    if (actionLang === undefined || actionLang === langNow()) return action
+    return actionFor(name, this.customActions, { seed, slot: 0 })
+  }
+
+  /** Resolve the done prefix in the active language (pure re-derivation on `/lang` flip). */
+  private currentDonePrefix(): string {
+    if (!this.config.phrases) return t('done-prefix')
+    if (langNow() === this.donePrefixLang) return this.donePrefix
+    const slot: PhraseSlot = { seed: this.turnStartedAt + this.phaseStartedAt, slot: 0 }
+    if (this.lastTurnFailed) {
+      return (this.config.features ?? {}).failPhrases !== false ? failPhrase(slot) : t('done-prefix')
+    }
+    return donePhrase(slot)
+  }
+
+  /**
    * The just-finished tool, while its copy is still worth reading.
    *
    * Derived from the last settled tool's end time, so it neither lingers past
-   * its window nor depends on how often the line is read. `✓` marks it as
-   * settled, so it cannot be mistaken for the running-tool line.
+   * its window nor depends on how often the line is read. `✓` / `✗` marks it as
+   * settled, so it cannot be mistaken for the running-tool line. Survives
+   * `phrases: false` (minimal mode) since tool outcome is functional state.
    * @param nowMs - Wall-clock instant to test.
    * @returns the settled-tool state, or null when the window is closed.
    */
   private settledToolLine(nowMs: number): ActivityState | null {
-    if (!this.config.phrases) return null
     const last = this.doneQueue.at(-1)
     if (last === undefined) return null
     const age = nowMs - last.endedAt
     if (age < 0 || age >= TOOL_LINGER_MS) return null
-    const fragment = toolFragment(last)
+    const action = this.toolActionLabel(last.name, last.action, last.actionLang, last.endedAt)
+    const fragment = toolFragment({ action, detail: last.detail })
+    const mark = last.failed ? '✗' : '✓'
     return {
       phase: this.phase === 'waiting' ? 'thinking' : this.phase,
-      line: `✓ ${fragment} · ${durationLabel(last.durationMs)}`,
-      label: last.action,
+      line: `${mark} ${fragment} · ${durationLabel(last.durationMs)}`,
+      label: action,
       detail: last.detail,
-      phrase: last.action,
+      phrase: action,
       toolCount: this.toolCount,
       turnElapsedMs: this.turnElapsedMs(nowMs),
       phaseStartedAt: this.phaseStartedAt,
+      ...(last.failed ? { failed: true } : {}),
+      ...(this.waitingReason === undefined ? {} : { stalled: this.waitingReason }),
     }
   }
 
@@ -1426,23 +1713,38 @@ export class ActivityTracker {
    * the turn.
    */
   private pendingPhraseAt(nowMs: number): string | null {
-    if (this.pendingPhrase !== null && nowMs < this.pendingUntil) return this.pendingPhrase
+    if (this.pendingPhrase !== null && nowMs < this.pendingUntil) {
+      if (this.pendingLang === null || this.pendingLang === langNow() || this.pendingKind === null) {
+        return this.pendingPhrase
+      }
+      const slot: PhraseSlot = { seed: this.pendingUntil, slot: 0 }
+      switch (this.pendingKind.kind) {
+        case 'interrupt':
+          return continuePhrase(slot)
+        case 'model':
+          return modelQuip(this.pendingKind.modelId, slot) ?? this.pendingPhrase
+        case 'compact':
+          return this.pendingKind.compactKind === 'overflow'
+            ? overflowPhrase(slot)
+            : compactPhrase(slot)
+      }
+    }
     return this.workReminderAt(nowMs)
   }
 
   /**
-   * The work reminder, purely derived from elapsed time.
+   * The work reminder, purely derived from cumulative session/task active time.
    *
    * Shown for {@link PENDING_MS} of wall time each time another `workRemindAt`
-   * hours of continuous work accumulate (`hours % workRemindAt` is the distance
-   * into the current bucket). No state: repeated reads agree, a resumed
-   * checkpoint renders the same answer, and the reminder returns every bucket
-   * instead of once per process.
+   * hours of active work accumulate (`hours % workRemindAt` is the distance
+   * into the current bucket). Uses cumulative active time across turns and
+   * tasks so short multi-turn sessions still trigger the reminder accurately.
    */
   private workReminderAt(nowMs: number): string | null {
     const remindAt = this.config.workRemindAt ?? 0
     if (remindAt <= 0) return null
-    const hours = this.turnElapsedMs(nowMs) / 3_600_000
+    const activeMs = this.cumulativeActiveMs + this.taskElapsedMs(nowMs)
+    const hours = activeMs / 3_600_000
     if (hours < remindAt) return null
     const intoBucketMs = (hours % remindAt) * 3_600_000
     if (intoBucketMs >= PENDING_MS) return null
@@ -1486,12 +1788,14 @@ export class ActivityTracker {
     if (!this.config.phrases) {
       return { line: `${t('done-prefix')} · ${summary}${total}${sub}${combo}${tokens}` }
     }
+    const prefix = this.currentDonePrefix()
     const last = this.doneQueue.at(-1)
     if (last !== undefined && nowMs - last.endedAt < DONE_FRAGMENT_MS) {
-      const fragment = toolFragment(last)
-      return { line: `${this.donePrefix} · ${fragment} · ${tools}${total}${sub}${combo}${tokens}`, phrase: this.donePrefix }
+      const action = this.toolActionLabel(last.name, last.action, last.actionLang, last.endedAt)
+      const fragment = toolFragment({ action, detail: last.detail })
+      return { line: `${prefix} · ${fragment} · ${tools}${total}${sub}${combo}${tokens}`, phrase: prefix }
     }
-    return { line: `${this.donePrefix} · ${summary}${total}${sub}${combo}${tokens}`, phrase: this.donePrefix }
+    return { line: `${prefix} · ${summary}${total}${sub}${combo}${tokens}`, phrase: prefix }
   }
 
   /** The fresh self-narration line, or null once the stream has been quiet. */
@@ -1520,10 +1824,26 @@ export class ActivityTracker {
     return Math.max(0, end - this.taskStartedAt)
   }
 
-  /** Drop the current stall, whatever it was. */
+  /** Close the current task once and fold its duration into cumulative active work. */
+  private closeTask(at: number): void {
+    if (this.taskStartedAt === 0 || this.taskClosed) return
+    this.taskClosed = true
+    this.taskEndedAt = at
+    this.cumulativeActiveMs += Math.max(0, at - this.taskStartedAt)
+  }
+
+  /** Number of outstanding approval requests (keyed + anonymous). */
+  private pendingApprovalCount(): number {
+    return this.pendingApprovalIds.size + this.pendingAnonymousApprovals
+  }
+
+  /** Drop the current stall and any pending approval counters. */
   private clearWaitingReason(): void {
     this.waitingReason = undefined
     this.waitingReasonAt = 0
+    this.pendingApprovalIds.clear()
+    this.pendingAnonymousApprovals = 0
+    this.compactionOverflow = false
   }
 
   /**
@@ -1567,7 +1887,8 @@ export class ActivityTracker {
       todoTotal: this.todoTotal,
       jobs: this.jobs.size,
       subagents: this.subagents.size,
-      teamActive: [...this.teamMembers.values()].filter(member => member.phase === 'active').length,
+      teamActive: this.activeTeamCount(),
+      teamTasks: this.teamTasks.size,
       goal: this.goal ?? null,
       planActive: this.planActive,
       queued: this.queueNextTurn + this.queueNextStep,
@@ -1721,33 +2042,64 @@ const NARRATE_GRACE_MS = 5000
 /** Narration budget in display columns: 40 CJK chars ≈ 12 English words. */
 const NARRATION_MAX_COLUMNS = 80
 
-/** A CJK/full-width code point renders 2 terminal columns; the rest render 1. */
+/** Whether a code point occupies zero display columns (combining marks, variation selectors, ZWJ). */
+function isZeroWidth(cp: number): boolean {
+  return (
+    (cp >= 0x0300 && cp <= 0x036f) || // Combining Diacritical Marks
+    (cp >= 0x1ab0 && cp <= 0x1aff) ||
+    (cp >= 0x1dc0 && cp <= 0x1dff) ||
+    (cp >= 0x200b && cp <= 0x200d) || // ZWSP, ZWNJ, ZWJ
+    (cp >= 0x20d0 && cp <= 0x20ff) ||
+    (cp >= 0xfe00 && cp <= 0xfe0f) || // Variation Selectors (\uFE0E, \uFE0F)
+    (cp >= 0xfe20 && cp <= 0xfe2f) ||
+    cp === 0xfeff ||
+    (cp >= 0xe0100 && cp <= 0xe01ef)
+  )
+}
+
+/** A CJK/full-width/emoji-symbol code point renders 2 terminal columns; the rest render 1. */
 function isWide(cp: number): boolean {
   return (
     (cp >= 0x1100 && cp <= 0x115f) || // Hangul Jamo
+    (cp >= 0x231a && cp <= 0x231b) || // Watch / Hourglass
+    (cp >= 0x23e9 && cp <= 0x23f3) || // Media / Timer symbols (⏱, ⏳)
+    (cp >= 0x23f8 && cp <= 0x23fa) ||
+    (cp >= 0x25fd && cp <= 0x25fe) ||
+    (cp >= 0x2600 && cp <= 0x26ff) || // Miscellaneous Symbols (⚠, ⛔, ⚡)
+    (cp >= 0x2700 && cp <= 0x27bf && cp !== 0x2713 && cp !== 0x2717) || // Dingbats (✅, ❌, ✨; ✓/✗ stay 1-col)
     (cp >= 0x2e80 && cp <= 0xa4cf) || // CJK radicals, kana, Yi
     (cp >= 0xac00 && cp <= 0xd7a3) || // Hangul syllables
     (cp >= 0xf900 && cp <= 0xfaff) || // CJK compatibility ideographs
     (cp >= 0xfe30 && cp <= 0xfe4f) || // CJK compatibility forms
     (cp >= 0xff00 && cp <= 0xff60) || // full-width forms
     (cp >= 0xffe0 && cp <= 0xffe6) || // full-width signs
+    (cp >= 0x1f000 && cp <= 0x1faff) || // cards, emoji, symbols, pictographs
     (cp >= 0x20000 && cp <= 0x3fffd) // CJK extensions
-    // Emoji occupy two columns in every mainstream terminal; counting them as
-    // one let an "80-column" narration run ~40 columns over budget (the pools
-    // carry 🧧 🐳 🎃).
-    || (cp >= 0x1f000 && cp <= 0x1faff) // cards, emoji, symbols, pictographs
   )
+}
+
+/** Terminal display width of one grapheme cluster (`0`, `1`, or `2`). */
+function graphemeWidth(grapheme: string): number {
+  const first = grapheme.codePointAt(0)
+  if (first === undefined) return 0
+  if (grapheme.includes('\u200d')) return 2 // ZWJ emoji sequence
+  if (grapheme.includes('\ufe0f')) return 2 // Emoji presentation selector
+  if (grapheme.includes('\ufe0e')) {
+    // Text presentation selector keeps symbols monochrome / 1-col unless CJK.
+    return first >= 0x2e80 ? (isWide(first) ? 2 : 1) : 1
+  }
+  if (isZeroWidth(first)) return 0
+  return isWide(first) ? 2 : 1
 }
 
 /** Cut before `max` columns, backing off to the last word or clause boundary. */
 function cutToWidth(text: string, max: number): string {
   let width = 0
   let cut = text.length
-  const chars = [...text]
-  for (let i = 0; i < chars.length; i++) {
-    const w = isWide(chars[i]!.codePointAt(0)!) ? 2 : 1
+  for (const { segment, index } of graphemeSegmenter.segment(text)) {
+    const w = graphemeWidth(segment)
     if (width + w > max) {
-      cut = chars.slice(0, i).join('').length
+      cut = index
       break
     }
     width += w
@@ -1769,6 +2121,44 @@ function cutToWidth(text: string, max: number): string {
 }
 
 /**
+ * Trim the rolling stream narration buffer without splitting UTF-16 surrogate
+ * pairs or promoting a mid-line `⏵` mention to line-start (`^⏵`).
+ */
+function trimStreamBuffer(buf: string, maxChars: number): string {
+  if (buf.length <= maxChars) return buf
+  let start = buf.length - maxChars
+  const code = buf.charCodeAt(start)
+  if (code >= 0xdc00 && code <= 0xdfff && start + 1 < buf.length) {
+    start += 1
+  }
+  const nl = buf.indexOf('\n', start)
+  if (nl >= 0) return buf.slice(nl + 1)
+  // One long line with no newline in the tail: prepend a space sentinel so any
+  // inline `⏵` inside this mid-line slice cannot sit at index 0.
+  return ` ${buf.slice(start)}`
+}
+
+/**
+ * Sentence/clause delimiters ending a missing-newline `⏵` narration.
+ *
+ * Preserves dotted identifiers (`ink.tsx`, `agent.ctx`, `README.MD`), file
+ * paths (`src/index.ts`), and version strings (`v0.2.2`, `0.2.2-rc.5`,
+ * `0.2.3-alpha.4`, `file.1.ts`), while cutting before whitespace, EOL,
+ * Title-case words (`safely.The`), Markdown bold/code (`.**Investigating`,
+ * ``.`code` ``), contractions (`I'll`, `I will`), and numbered lists (`.1. `).
+ */
+const SENTENCE_BOUNDARY_RE =
+  /[。．!?！？;；]|\.(?=\s|$|[A-Z][a-z]|\*\*|`|I(?:'|\s|$))|(?<![\d.])(?<!\b(?:rc|alpha|beta|dev|pre|next|canary|v))\.(?=\d+(?!\.[a-z]))/
+
+/**
+ * No-punctuation CJK→English prose boundary (e.g. `...改动点Let me re-read...`).
+ * Cuts only when an English sentence-starter is glued immediately after a Han
+ * character with NO space, leaving `修复 API` / `读取 README.md` / `修WebUI样式` intact.
+ */
+const CJK_EN_PROSE_LEAK_RE =
+  /(?<=\p{Script=Han})(?=(?:Let(?:'s|\s+me)\b|I(?:'ll|'m|'ve|'d|\s+(?:will|need|should|can|have|am|was|just|want|see|think|found)\b)|(?:Now|First|Next|Here|Okay|Ok|Sure|Wait|Actually|Note|Sorry|Great|Good|Alright|Well)(?:'s|,|\s+[a-z])|(?:The|This|That|These|We|You|It|There|To)(?:'s|'ll|'re|\s+[a-z])))/u
+
+/**
  * Extract the latest `⏵` self-narration line from a stream buffer.
  *
  * The marker has to START a line. The injected contract asks for one standalone
@@ -1776,26 +2166,46 @@ function cutToWidth(text: string, max: number): string {
  * than narrating with it — measured on a live session, where the line quoted a
  * fragment out of the middle of the model's own prose.
  *
- * The text is model output destined for a terminal, so it is flattened here:
- * an ESC or a newline carried by a delta must not reach the screen (see
- * {@link sanitizeFragment}).
+ * Scans backwards from the last line-start `⏵` in O(1) allocations rather than
+ * allocating a match array per streamed token.
  * @param buffer - Rolling window of the visible streamed text.
  * @returns the narration, or null when the buffer carries none.
  */
 export function extractNarration(buffer: string): string | null {
-  const matches = [...buffer.matchAll(/(?:^|\n)⏵[ \t]*([^\n⏵]*)/g)]
-  const matched = matches[matches.length - 1]?.[1]
-  if (matched === undefined) return null
-  const latest = sanitizeFragment(matched)
+  let pos = buffer.length
+  let markerIdx = -1
+  while (pos > 0) {
+    const idx = buffer.lastIndexOf('⏵', pos - 1)
+    if (idx < 0) break
+    if (idx === 0 || buffer.charCodeAt(idx - 1) === 0x0a) {
+      markerIdx = idx
+      break
+    }
+    pos = idx
+  }
+  if (markerIdx < 0) return null
+
+  let start = markerIdx + 1
+  while (start < buffer.length && (buffer.charCodeAt(start) === 0x20 || buffer.charCodeAt(start) === 0x09)) {
+    start += 1
+  }
+  let end = start
+  while (end < buffer.length) {
+    const ch = buffer.charCodeAt(end)
+    if (ch === 0x0a || ch === 0x23f5) break // '\n' or '⏵'
+    end += 1
+  }
+  const latest = sanitizeFragment(buffer.slice(start, end))
   if (!latest) return null
 
-  // A missing newline must not turn the rest of the response into status text.
-  // Stop at sentence ends and clause delimiters, while leaving dotted
-  // identifiers such as `ink.tsx`, `agent.ctx` and `README.MD` intact. A dot
-  // ends a sentence only before whitespace, the end, or a Title-case word
-  // (`safely.The`); dot-uppercase-uppercase stays an extension (`.MD`).
-  const boundary = latest.search(/[。．!?！？;；]|\.(?=\s|$|[A-Z][a-z])/)
-  const sentence = boundary < 0 ? latest : latest.slice(0, boundary + 1)
+  const sentenceEnd = latest.search(SENTENCE_BOUNDARY_RE)
+  const cjkLeakEnd = latest.search(CJK_EN_PROSE_LEAK_RE)
+  let sentence = latest
+  if (sentenceEnd >= 0 && (cjkLeakEnd < 0 || sentenceEnd < cjkLeakEnd)) {
+    sentence = latest.slice(0, sentenceEnd + 1)
+  } else if (cjkLeakEnd >= 0) {
+    sentence = latest.slice(0, cjkLeakEnd)
+  }
 
   // The budget is display width, so English and Chinese render equally long:
   // 40 CJK characters and ~12 English words share the same line budget.

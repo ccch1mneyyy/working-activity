@@ -10,6 +10,9 @@
  * @module @deepseek-ai/dsh-working-activity/tests/runtime
  */
 
+import { mkdtemp, readFile, rmdir, stat, unlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Session } from '@deepseek-ai/dsh-session'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -32,6 +35,7 @@ vi.mock('@deepseek-ai/dsh-session', async (importOriginal) => {
 
 import * as WorkingActivity from '../src/index.ts'
 import { setLangOverride } from '../src/lang.ts'
+import { ActivityTracker } from '../src/status.ts'
 
 const PLUGIN_RECORD_TYPE = 'plugin:working-activity/status'
 
@@ -156,19 +160,239 @@ describe('per-session runtimes', () => {
 })
 
 describe('line sinks', () => {
-  it('arms no timer or microtask publish when no prompt, debug or publish sink exists', async () => {
+  it('arms no timer or microtask publish and skips render() on hot path when no line sink exists', async () => {
     // dsh-TUI mounts this plugin with publish:false and no tuiPrompt; the
     // projection is folded by the host registry and live narration is noted on
-    // the event path, so a per-session timer would be pure idle wake-up.
-    const harness = mount({ publish: false })
+    // the event path, so neither timers nor tracker.render() should run.
+    const renderSpy = vi.spyOn(ActivityTracker.prototype, 'render')
+    try {
+      const harness = mount({ publish: false })
+      harness.event(harness.a.session, 'turn/start', { turn: 1 })
+      harness.fire(
+        'agent/assistant-stream',
+        { agent: { session: harness.a.session }, frame: { type: 'start', attemptId: 'a', revision: 1, turn: 1, step: 1 } },
+      )
+      harness.fire(
+        'agent/assistant-stream',
+        {
+          agent: { session: harness.a.session },
+          frame: {
+            type: 'chunk',
+            attemptId: 'a',
+            revision: 2,
+            index: 0,
+            time: Date.now(),
+            chunk: { type: 'text-delta', index: 0, text: '⏵ 修样式' },
+          },
+        },
+      )
+      harness.fire('agent/status', { agent: { session: harness.a.session }, status: 'running' })
+      await flush()
+      expect(harness.a.published).toEqual([])
+      expect(vi.getTimerCount()).toBe(0)
+      expect(renderSpy).not.toHaveBeenCalled()
+    } finally {
+      renderSpy.mockRestore()
+    }
+  })
+
+  it('supports tickMs: 0 event-only mode (zero timers even when publish is true)', async () => {
+    // Schema validation must accept tickMs: 0 as well as 100..5000.
+    expect(WorkingActivity.Config({ tickMs: 0 }).tickMs).toBe(0)
+    expect(WorkingActivity.Config({ tickMs: 500 }).tickMs).toBe(500)
+
+    const harness = mount({ publish: true, tickMs: 0 })
     harness.event(harness.a.session, 'turn/start', { turn: 1 })
-    harness.fire(
-      'agent/assistant-stream',
-      { agent: { session: harness.a.session }, frame: { type: 'start', attemptId: 'a', revision: 1, turn: 1, step: 1 } },
+    await flush()
+    expect(harness.a.published.length).toBe(1)
+    expect(vi.getTimerCount()).toBe(0)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(harness.a.published.length).toBe(1)
+  })
+
+  it('sleeps straight to nextWakeAt (1000ms) instead of waking every 500ms tickMs', async () => {
+    const harness = mount({ publish: true, tickMs: 500, phrases: false })
+    harness.event(harness.a.session, 'turn/start', { turn: 1 })
+    await flush()
+    const initialCount = harness.a.published.length
+    // At +600ms (past 500ms tickMs but before 1000ms nextWakeAt), no extra wake occurred.
+    await vi.advanceTimersByTimeAsync(600)
+    expect(harness.a.published.length).toBe(initialCount)
+    // At +1000ms, the exact nextWakeAt fires once.
+    await vi.advanceTimersByTimeAsync(450)
+    expect(harness.a.published.length).toBe(initialCount + 1)
+  })
+
+  it('clears tuiPrompt slot when the active session is disposed', async () => {
+    const slotValues: Array<string | undefined> = []
+    const handlers = new Map<string, (...args: never[]) => void>()
+    const ctx = {
+      get: (name: string) => name === 'tuiPrompt'
+        ? {
+          register: () => ({
+            set: (value: string | undefined) => { slotValues.push(value) },
+            dispose: () => {},
+          }),
+        }
+        : undefined,
+      inject: () => undefined,
+      on: (name: string, handler: (...args: never[]) => void) => {
+        handlers.set(name, handler)
+        return () => handlers.delete(name)
+      },
+      effect: () => undefined,
+    } as unknown as Context
+
+    WorkingActivity.apply(ctx, { publish: false, lang: 'zh' })
+    const session = fakeSession('slot-session').session
+    ;(handlers.get('session/event') as (...args: unknown[]) => void)(
+      session, { type: 'turn/start', seq: 0, time: Date.now(), data: { turn: 1 } },
     )
     await flush()
-    expect(harness.a.published).toEqual([])
-    expect(vi.getTimerCount()).toBe(0)
+    expect(slotValues.at(-1)).toBeTruthy()
+
+    ;(handlers.get('session/disposed') as (...args: unknown[]) => void)(session)
+    expect(slotValues.at(-1)).toBeUndefined()
+  })
+
+  it('honors features.phrases: true over mode: minimal and normalizes context thresholds', async () => {
+    const harness = mount({
+      mode: 'minimal',
+      features: { phrases: true },
+      contextWarnAt: 90,
+      contextDangerAt: 50,
+    })
+    harness.event(harness.a.session, 'turn/start', { turn: 1 })
+    harness.event(harness.a.session, 'request/context', { contextWindow: 100_000 })
+    harness.event(harness.a.session, 'assistant/message', {
+      turn: 1, step: 1,
+      message: { role: 'assistant', content: [{ type: 'text', text: 'hi' }] },
+      usage: { inputTokens: 70_000, outputTokens: 10 },
+    })
+    await flush()
+    const line = String(harness.a.published.at(-1)?.data.line ?? '')
+    // Playful copy enabled (not plain "思考中") despite mode: 'minimal'.
+    expect(line).not.toContain('思考中')
+    // contextDangerAt (50) was clamped up to contextWarnAt (90), so 70% has NO ⛔!
+    expect(line).toContain('ctx 70%')
+    expect(line).not.toContain('⛔')
+  })
+
+  it('deletes stale live narration overlay on stream-reset (abandon) and disposes ProjectionHandle on unload', async () => {
+    const handlers = new Map<string, (...args: never[]) => void>()
+    const disposers: Array<() => void> = []
+    let registeredDef: {
+      init: () => unknown
+      apply: (s: unknown, e: unknown) => unknown
+      wire: { view: (s: unknown) => { phase: string; line: string } }
+    } | undefined
+    let currentState: unknown
+    let handleDisposed = false
+    const legacyStateOf = vi.fn()
+
+    const ctx = {
+      get: () => undefined,
+      inject: (deps: string[], cb: (pctx: Context) => unknown) => {
+        if (!deps.includes('sessionProjections')) return
+        const pctx = {
+          sessionProjections: {
+            stateOf: legacyStateOf,
+            register: (def: typeof registeredDef) => {
+              registeredDef = def
+              currentState = def!.init()
+              return Promise.resolve({
+                stateOf: () => currentState,
+                dispose: async () => { handleDisposed = true },
+              })
+            },
+          },
+          effect: (callback: () => unknown) => {
+            const d = callback()
+            if (typeof d === 'function') disposers.push(d as () => void)
+          },
+        } as unknown as Context
+        return cb(pctx)
+      },
+      on: (name: string, handler: (...args: never[]) => void) => {
+        handlers.set(name, handler)
+        return () => handlers.delete(name)
+      },
+      effect: (callback: () => unknown) => {
+        const d = callback()
+        if (typeof d === 'function') disposers.push(d as () => void)
+      },
+    } as unknown as Context
+
+    WorkingActivity.apply(ctx, { publish: false, lang: 'zh' })
+    await flush() // let Promise.resolve(handle) settle
+
+    const session = fakeSession('overlay-session').session
+    const agent = { session }
+    const turnStartEv = { type: 'turn/start', seq: 0, time: Date.now(), data: { turn: 1 } }
+    currentState = registeredDef!.apply(currentState, turnStartEv)
+    ;(handlers.get('session/event') as (...args: unknown[]) => void)(session, turnStartEv)
+
+    // Stream a narration line onto the overlay.
+    const streamHandler = handlers.get('agent/assistant-stream') as (...args: unknown[]) => void
+    streamHandler({
+      agent,
+      frame: {
+        type: 'chunk', attemptId: 'a1', revision: 1, index: 0, time: Date.now(),
+        chunk: { type: 'text-delta', index: 0, text: '⏵ 临时文案' },
+      },
+    })
+    expect(registeredDef!.wire.view(currentState).line).toContain('⏵ 临时文案')
+    expect(legacyStateOf).not.toHaveBeenCalled()
+
+    // Abandon the attempt: overlay MUST be deleted so stale narration & firstTokenAt vanish!
+    streamHandler({
+      agent,
+      frame: { type: 'end', attemptId: 'a1', revision: 2, index: 1, time: Date.now(), outcome: { kind: 'abandoned' } },
+    })
+    const afterAbandon = registeredDef!.wire.view(currentState)
+    expect(afterAbandon.line).not.toContain('临时文案')
+    expect(afterAbandon.phase).toBe('waiting')
+
+    // Fiber unload calls handle.dispose().
+    for (const d of disposers) d()
+    await flush()
+    expect(handleDisposed).toBe(true)
+  })
+})
+
+describe('debugLog directory creation and 512KB cap', () => {
+  it('creates missing parent dirs and truncates once the log exceeds 512KB', async () => {
+    vi.useRealTimers()
+    const root = await mkdtemp(join(tmpdir(), 'wa-debug-'))
+    const nestedDir = join(root, 'nested')
+    const logPath = join(nestedDir, 'trace.log')
+    const prevEnv = process.env.DSH_WORKING_ACTIVITY_DEBUG_LOG
+    process.env.DSH_WORKING_ACTIVITY_DEBUG_LOG = logPath
+    try {
+      const harness = mount({ publish: false, debugLog: true, tickMs: 0 })
+      harness.event(harness.a.session, 'turn/start', { turn: 1 })
+      await new Promise(resolve => setTimeout(resolve, 60))
+      const firstText = await readFile(logPath, 'utf8')
+      expect(firstText.trim().length).toBeGreaterThan(0)
+      expect(() => JSON.parse(firstText.trim())).not.toThrow()
+
+      // Grow the file past 512KB, then trigger a new distinct line -> truncated!
+      await writeFile(logPath, 'x'.repeat(520 * 1024), 'utf8')
+      harness.event(harness.a.session, 'tool/call', {
+        turn: 1, step: 1, callId: 'c1', name: 'bash', arguments: '{"command":"echo hi"}',
+      })
+      await new Promise(resolve => setTimeout(resolve, 60))
+      const afterSize = (await stat(logPath)).size
+      expect(afterSize).toBeLessThan(10 * 1024)
+      const secondText = await readFile(logPath, 'utf8')
+      expect(secondText).toContain('echo hi')
+    } finally {
+      if (prevEnv === undefined) delete process.env.DSH_WORKING_ACTIVITY_DEBUG_LOG
+      else process.env.DSH_WORKING_ACTIVITY_DEBUG_LOG = prevEnv
+      await unlink(logPath).catch(() => {})
+      await rmdir(nestedDir).catch(() => {})
+      await rmdir(root).catch(() => {})
+    }
   })
 })
 

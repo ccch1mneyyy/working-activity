@@ -9,7 +9,7 @@
  * `\uFE0E` forces text rendering so Windows never paints the glyphs as color
  * emoji (the green-block problem); emoji presets (moon8, clock, whales)
  * deliberately omit it to keep colorful rendering on modern terminals.
- * @module @deepseek-ai/dsh-working-activity/frames
+ * @module dsh-working-activity/frames
  */
 
 /** Text-variant selector: keep symbols monochrome on Windows. */

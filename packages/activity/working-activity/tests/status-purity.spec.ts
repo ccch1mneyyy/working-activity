@@ -85,9 +85,10 @@ describe('a read is a function of the state', () => {
   })
 
   it('leaves a stable snapshot version for persistent checkpoints', () => {
-    // v8: the task timer (start/end, per-task aggregates) joined; v7 added the
-    // HUD signal state; v6 added the live `firstTokenAt`.
-    expect(TRACKER_SNAPSHOT_VERSION).toBe(8)
+    // v9: approval tracking, failure flag, cumulative active time, language-aware
+    // cached copy, and dropped dead `todoInProgress`; v8: task timer; v7: HUD;
+    // v6: live `firstTokenAt`.
+    expect(TRACKER_SNAPSHOT_VERSION).toBe(9)
   })
 })
 

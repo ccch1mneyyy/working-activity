@@ -4,7 +4,7 @@
  * consumer (Web client, telemetry, …). It never enters derived model history
  * (no `surfaceOp`), so it cannot leak into prompts; UIs render it like
  * `todo/write` or `plan/mode`.
- * @module @deepseek-ai/dsh-working-activity/events
+ * @module dsh-working-activity/events
  */
 
 import type { ActivityPhase } from './status.js'

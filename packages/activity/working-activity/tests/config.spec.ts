@@ -5,10 +5,13 @@
  * @module @deepseek-ai/dsh-working-activity/tests/config
  */
 
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import {
-  DEFAULT_ACTIVITY_CONFIG, FEATURE_FLAGS, featureOn, normalizeThresholds, parseWorkingActivityConfig,
+  DEFAULT_ACTIVITY_CONFIG, FEATURE_FLAGS, featureLabel, featureOn, normalizeThresholds, parseWorkingActivityConfig,
 } from '../src/config.ts'
+import { setLangOverride } from '../src/lang.ts'
+
+afterEach(() => setLangOverride('auto'))
 
 describe('parseWorkingActivityConfig', () => {
   it('parses a full valid config', () => {
@@ -56,9 +59,20 @@ describe('parseWorkingActivityConfig', () => {
     expect(config.features).toBeUndefined()
   })
 
-  it('reports an error for a non-object root and for bad JSON', () => {
-    expect(parseWorkingActivityConfig('"hi"').error).toBeDefined()
+  it('reports a localized error for a non-object root and for bad JSON', () => {
+    setLangOverride('zh')
+    expect(parseWorkingActivityConfig('"hi"').error).toBe('配置根节点必须是 JSON 对象')
+    setLangOverride('en')
+    expect(parseWorkingActivityConfig('"hi"').error).toBe('Config root must be a JSON object')
     expect(parseWorkingActivityConfig('{oops').error).toBeDefined()
+  })
+
+  it('provides localized feature labels for every flag', () => {
+    for (const flag of FEATURE_FLAGS) {
+      expect(featureLabel(flag, 'zh').length).toBeGreaterThan(0)
+      expect(featureLabel(flag, 'en').length).toBeGreaterThan(0)
+      expect(featureLabel(flag, 'en')).not.toMatch(/\p{Script=Han}/u)
+    }
   })
 
   it('clamps danger threshold below warn threshold', () => {

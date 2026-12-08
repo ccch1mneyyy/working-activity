@@ -38,10 +38,11 @@
  * `ActivityTracker.snapshot()` plus the last folded event time. Checkpoints are
  * persisted, which is what {@link ACTIVITY_PROJECTION_STATE_VERSION} gates —
  * bump it whenever the tracker's snapshot shape changes.
- * @module @deepseek-ai/dsh-working-activity/projection
+ * @module dsh-working-activity/projection
  */
 
 import { z } from 'zod'
+import type { WaitingReason } from './activity-event.js'
 import { toActivityEvents } from './compat/session-events.js'
 import type { Lang } from './lang.js'
 import {
@@ -95,6 +96,10 @@ export interface WorkingActivityView {
   readonly updatedAt: number
   /** Language `line` was rendered in, so a ticking client matches its copy. */
   readonly lang: Lang
+  /** Structured stall reason when waiting on approval, retry, or compaction. */
+  readonly stalled?: WaitingReason
+  /** True when `done` ended in failure/error or while rendering a failed settled tool (`✗`). */
+  readonly failed?: boolean
 }
 
 /** Per-session fold state. Opaque outside this module (see the module doc). */
@@ -125,7 +130,12 @@ const viewSchema = z.object({
   turnStartedAt: z.number(),
   updatedAt: z.number(),
   lang: z.enum(['zh', 'en']),
+  stalled: z.enum(['approval', 'retry', 'compaction']).optional(),
+  failed: z.boolean().optional(),
 })
+
+/** Exported Zod schema for {@link WorkingActivityView}. */
+export const workingActivityViewSchema = viewSchema
 
 /** What a live host can overlay onto the folded value (any subset). */
 export interface LiveActivityOverlay {
@@ -143,6 +153,10 @@ export interface LiveActivityOverlay {
    * delta follows: never while a tool holds the phase).
    */
   readonly firstTokenAt?: number
+  /** Live estimated streamed token count in the current window (for `showTokPerSec`). */
+  readonly tokBuf?: number
+  /** Wall clock when the live token-rate window opened. */
+  readonly tokWindowStart?: number
 }
 
 /** Knobs a projection needs; all of them are also plugin configuration. */
@@ -183,6 +197,22 @@ function sameView(left: WorkingActivityView, right: WorkingActivityView): boolea
     && left.turnStartedAt === right.turnStartedAt
     && left.updatedAt === right.updatedAt
     && left.lang === right.lang
+    && left.stalled === right.stalled
+    && left.failed === right.failed
+}
+
+/** Shallow equality of two optional live overlays. */
+function sameLiveOverlay(
+  left: LiveActivityOverlay | undefined,
+  right: LiveActivityOverlay | undefined,
+): boolean {
+  if (left === right) return true
+  if (left === undefined || right === undefined) return false
+  return left.narration === right.narration
+    && left.lastChunkAt === right.lastChunkAt
+    && left.firstTokenAt === right.firstTokenAt
+    && left.tokBuf === right.tokBuf
+    && left.tokWindowStart === right.tokWindowStart
 }
 
 /**
@@ -194,7 +224,7 @@ export function createActivityProjection(options: ActivityProjectionOptions): {
   key: string
   stateVersion: number
   stateSchema: typeof stateSchema
-  wire: { viewSchema: typeof viewSchema; view: (state: unknown) => WorkingActivityView }
+  wire: { viewSchema: typeof viewSchema; view: (state: unknown) => WorkingActivityView; summary: false }
   schema: typeof viewSchema
   viewSchema: typeof viewSchema
   view: (state: unknown) => WorkingActivityView
@@ -202,11 +232,24 @@ export function createActivityProjection(options: ActivityProjectionOptions): {
   apply: (state: unknown, event: SessionEvent) => ActivityProjectionState
 } {
   const now = options.now ?? Date.now
-  // The RC2 registry suppresses publication by `Object.is` on consecutive view
-  // results. Cache the last value per state object and reuse it when every
-  // field is unchanged; a no-op event then neither allocates a new wire object
-  // nor broadcasts.
-  const viewCache = new WeakMap<object, WorkingActivityView>()
+  // Cache read-only restored trackers keyed by fold state object so `view()`
+  // performs zero per-read `restore()` allocations (`render()` is pure).
+  // Pure folded trackers stay separate from live-overlaid copies so clearing
+  // or changing an overlay can never leak onto the base folded state.
+  const baseTrackerCache = new WeakMap<object, ActivityTracker>()
+  const liveTrackerCache = new WeakMap<object, {
+    readonly live: LiveActivityOverlay
+    readonly tracker: ActivityTracker
+  }>()
+  // The RC2+ registry suppresses publication by `Object.is` on consecutive view
+  // results. Cache the last value per state object (plus static-settled flag
+  // to short-circuit settled states before touching the tracker at all).
+  const viewCache = new WeakMap<object, {
+    readonly view: WorkingActivityView
+    readonly lang: Lang
+    readonly liveKey: LiveActivityOverlay | undefined
+    readonly staticSettled: boolean
+  }>()
   let lastView: WorkingActivityView | undefined
   const fresh = (): ActivityTracker =>
     new ActivityTracker(options.trackerConfig, now, options.customActions)
@@ -229,23 +272,67 @@ export function createActivityProjection(options: ActivityProjectionOptions): {
   }
 
   /**
+   * Obtain a read-only tracker for `(state, live)` without repeating
+   * `ActivityTracker.restore()` on every tick or read.
+   */
+  const trackerFor = (
+    state: ActivityProjectionState,
+    live: LiveActivityOverlay | undefined,
+    cacheable: boolean,
+  ): ActivityTracker => {
+    if (live === undefined) {
+      if (cacheable) {
+        const cached = baseTrackerCache.get(state)
+        if (cached !== undefined) return cached
+      }
+      const restored = restoreOrFresh(state)
+      if (cacheable) baseTrackerCache.set(state, restored)
+      return restored
+    }
+    if (cacheable) {
+      const cached = liveTrackerCache.get(state)
+      if (cached !== undefined && sameLiveOverlay(cached.live, live)) {
+        return cached.tracker
+      }
+    }
+    const restored = restoreOrFresh(state)
+    restored.applyLiveState(live)
+    if (cacheable) liveTrackerCache.set(state, { live: { ...live }, tracker: restored })
+    return restored
+  }
+
+  /**
    * Render the current value. Called by the host when a fold changes and on
    * every read, so the line it returns is as fresh as the read.
    */
   const view = (raw: unknown): WorkingActivityView => {
     const state = raw as ActivityProjectionState
+    const cacheable = state !== null && typeof state === 'object'
+    const lang = options.lang()
+    const live = options.live?.(state)
+    const cachedEntry = cacheable ? viewCache.get(state) : undefined
+    // Short-circuit BEFORE restoring the tracker for settled static states
+    // (`idle`, or `done` past its fragment window) when lang & live overlay
+    // are unchanged — zero allocations on repeated cold/idle reads.
+    if (
+      cachedEntry !== undefined
+      && cachedEntry.staticSettled
+      && cachedEntry.lang === lang
+      && sameLiveOverlay(cachedEntry.liveKey, live)
+    ) {
+      return cachedEntry.view
+    }
     // One clock read for the whole value: rendering and deriving the turn's
     // start instant from the rendered elapsed must agree exactly.
     const at = now()
-    const tracker = restoreOrFresh(state)
-    // A projection folds durable events, but two things the line displays are
-    // born on live stream frames: the `⏵` self-narration, and that the first
-    // token already arrived. The host that owns the frames overlays both here,
-    // so the value keeps the live truth without writing anything to the log.
-    const live = options.live?.(state)
-    if (live !== undefined) tracker.applyLiveState(live)
+    const tracker = trackerFor(state, live, cacheable)
     const rendered = tracker.render(at)
     const running = rendered.phase !== 'idle' && rendered.phase !== 'done'
+    // Only a state with an active/completed turn has a real turnStartedAt;
+    // `onAgentStatus('running')` before `turn/start` has neither `taskStartedAt`
+    // nor `turnElapsedMs > 0` and must keep `turnStartedAt: 0`.
+    const hasTurn = rendered.phase !== 'idle'
+      && (rendered.taskStartedAt !== undefined || rendered.turnElapsedMs > 0)
     const next: WorkingActivityView = {
       phase: rendered.phase,
       line: rendered.line,
@@ -257,21 +344,28 @@ export function createActivityProjection(options: ActivityProjectionOptions): {
       phaseStartedAt: rendered.phaseStartedAt,
       ...(rendered.toolStartedAt === undefined ? {} : { toolStartedAt: rendered.toolStartedAt }),
       ...(rendered.taskStartedAt === undefined ? {} : { taskStartedAt: rendered.taskStartedAt }),
-      // `ActivityState` reports elapsed rather than the turn's start instant.
-      // The difference is exact, and a client needs the instant to keep
-      // ticking; only the idle phase means "there is no turn" — an elapsed of
-      // zero is a turn that just started, not an absent one.
-      turnStartedAt: rendered.phase === 'idle' ? 0 : at - rendered.turnElapsedMs,
-      updatedAt: state.updatedAt,
-      lang: options.lang(),
+      turnStartedAt: hasTurn ? at - rendered.turnElapsedMs : 0,
+      updatedAt: state !== null && typeof state === 'object' && typeof state.updatedAt === 'number'
+        ? state.updatedAt
+        : 0,
+      lang,
+      ...(rendered.stalled === undefined ? {} : { stalled: rendered.stalled }),
+      ...(rendered.failed === true ? { failed: true } : {}),
     }
-    const cached = viewCache.get(state)
-    if (cached !== undefined && sameView(cached, next)) return cached
+    const staticSettled = !running && tracker.nextWakeAt(at) === undefined
+    const liveSnapshot = live === undefined ? undefined : { ...live }
+    if (cachedEntry !== undefined && sameView(cachedEntry.view, next)) {
+      if (cacheable && (staticSettled !== cachedEntry.staticSettled
+        || cachedEntry.lang !== lang || !sameLiveOverlay(cachedEntry.liveKey, liveSnapshot))) {
+        viewCache.set(state, { view: cachedEntry.view, lang, liveKey: liveSnapshot, staticSettled })
+      }
+      return cachedEntry.view
+    }
     if (lastView !== undefined && sameView(lastView, next)) {
-      viewCache.set(state, lastView)
+      if (cacheable) viewCache.set(state, { view: lastView, lang, liveKey: liveSnapshot, staticSettled })
       return lastView
     }
-    viewCache.set(state, next)
+    if (cacheable) viewCache.set(state, { view: next, lang, liveKey: liveSnapshot, staticSettled })
     lastView = next
     return next
   }
@@ -280,13 +374,20 @@ export function createActivityProjection(options: ActivityProjectionOptions): {
     key: ACTIVITY_PROJECTION_KEY,
     stateVersion: ACTIVITY_PROJECTION_STATE_VERSION,
     stateSchema,
-    wire: { viewSchema, view },
+    // `summary: false` (DSH 0.2.2+): session-list sidebar summary reads must
+    // not materialize `workingActivity` for every cold session.
+    wire: { viewSchema, view, summary: false },
     // The rc.6-era and alpha.2-era spellings of the same two fields (see the
     // module doc): every register implementation reads only what it knows.
     schema: viewSchema,
     viewSchema,
     view,
-    init: (): ActivityProjectionState => ({ tracker: fresh().snapshot(), updatedAt: 0 }),
+    init: (): ActivityProjectionState => {
+      const tracker = fresh()
+      const state: ActivityProjectionState = { tracker: tracker.snapshot(), updatedAt: 0 }
+      baseTrackerCache.set(state, tracker)
+      return state
+    },
     apply: (raw: unknown, event: SessionEvent): ActivityProjectionState => {
       const state = raw as ActivityProjectionState
       const events = toActivityEvents(event)
@@ -300,13 +401,14 @@ export function createActivityProjection(options: ActivityProjectionOptions): {
       const tracker = restoreOrFresh(state)
       for (const activityEvent of events) tracker.onEvent(activityEvent)
       const next = tracker.snapshot()
-      const updatedAt = typeof event.time === 'number' ? event.time : state.updatedAt
-      // `next` is a fresh object by construction (`snapshot()` rebuilds), so
-      // content-comparing it against the previous state could only ever
-      // suppress the exotic same-millisecond no-op duplicate — while paying a
-      // double JSON serialization of the whole fold on EVERY modelled event.
-      // An occasional extra publish of an identical line is cheaper than that.
-      return { tracker: next, updatedAt }
+      const updatedAt = typeof event.time === 'number'
+        ? event.time
+        : (state !== null && typeof state === 'object' && typeof state.updatedAt === 'number' ? state.updatedAt : 0)
+      const nextState: ActivityProjectionState = { tracker: next, updatedAt }
+      // Pre-seed the read cache with this exact post-apply tracker (it is never
+      // mutated again), so the immediate `wire.view(nextState)` costs zero restores.
+      baseTrackerCache.set(nextState, tracker)
+      return nextState
     },
   }
 }

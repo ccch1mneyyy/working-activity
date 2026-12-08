@@ -8,12 +8,14 @@
  * @module @deepseek-ai/dsh-working-activity/tests/projection
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setLangOverride } from '../src/lang.ts'
 import {
   ACTIVITY_PROJECTION_KEY,
   ACTIVITY_PROJECTION_STATE_VERSION,
   createActivityProjection,
+  workingActivityViewSchema,
+  type LiveActivityOverlay,
   type WorkingActivityView,
 } from '../src/projection.ts'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
@@ -116,6 +118,18 @@ describe('projection definition shape', () => {
     // All three schema spellings describe the same payload.
     expect(projection.schema).toBe(projection.wire.viewSchema)
     expect(projection.viewSchema).toBe(projection.wire.viewSchema)
+    // DSH 0.2.2+: excluded from sidebar session-list summary materializations.
+    expect(projection.wire.summary).toBe(false)
+  })
+
+  it('validates optional stalled and failed fields on WorkingActivityView', () => {
+    const { projection } = build()
+    const base = projection.view(projection.init()) as WorkingActivityView
+    expect(() => workingActivityViewSchema.parse({ ...base, stalled: 'approval' })).not.toThrow()
+    expect(() => workingActivityViewSchema.parse({ ...base, stalled: 'retry' })).not.toThrow()
+    expect(() => workingActivityViewSchema.parse({ ...base, stalled: 'compaction' })).not.toThrow()
+    expect(() => workingActivityViewSchema.parse({ ...base, failed: true })).not.toThrow()
+    expect(() => workingActivityViewSchema.parse({ ...base, stalled: 'unknown' })).toThrow()
   })
 
   it('validates its own wire value', () => {
@@ -398,5 +412,79 @@ describe('the waiting pool ends when output exists', () => {
     const viewed = projection.view(state) as WorkingActivityView
     expect(viewed.phase).toBe('thinking')
     expect(thinking.has(viewed.phrase ?? ''), `thinking phrase expected, got ${viewed.phrase}`).toBe(true)
+  })
+
+  it('live overlay clears prior retry stall, propagates tok/s, and never leaks when removed', () => {
+    let current = START
+    let overlay: LiveActivityOverlay | undefined
+    const projection = createActivityProjection({
+      trackerConfig: { ...CONFIG, showTokPerSec: true },
+      now: () => current,
+      lang: () => 'zh',
+      live: () => overlay,
+    })
+    let state = projection.init()
+    state = projection.apply(state, event('turn/start', START, { turn: 1 }))
+    state = projection.apply(state, event('llm/retry', START + 500, {}))
+    current = START + 600
+    expect(projection.view(state).stalled).toBe('retry')
+
+    // Live tokens arrive after the retry started: stall clears and tok/s renders.
+    overlay = {
+      firstTokenAt: START + 1_000,
+      lastChunkAt: START + 2_000,
+      tokBuf: 120,
+      tokWindowStart: START + 1_000,
+    }
+    current = START + 2_000
+    const liveView = projection.view(state)
+    expect(liveView.phase).toBe('thinking')
+    expect(liveView.stalled).toBeUndefined()
+    expect(liveView.line).toMatch(/~120 tok\/s/)
+
+    // Overlay cleared (e.g. stream-reset): base folded state was never mutated!
+    overlay = undefined
+    const reverted = projection.view(state)
+    expect(reverted.phase).toBe('waiting')
+    expect(reverted.stalled).toBe('retry')
+  })
+
+  it('caches read-only trackers and short-circuits settled views with zero extra restore() calls', () => {
+    let current = START
+    const projection = createActivityProjection({
+      trackerConfig: CONFIG,
+      now: () => current,
+      lang: () => 'zh',
+    })
+    const restoreSpy = vi.spyOn(ActivityTracker, 'restore')
+    try {
+      const idle = projection.init()
+      const firstIdle = projection.view(idle)
+      expect(projection.view(idle)).toBe(firstIdle)
+      expect(projection.view(idle)).toBe(firstIdle)
+      expect(restoreSpy).toHaveBeenCalledTimes(0)
+
+      let state = projection.apply(idle, event('turn/start', START, { turn: 1 }))
+      restoreSpy.mockClear()
+      // Pre-seeded by apply(): repeated live reads perform ZERO restore() allocations.
+      current = START + 1_000
+      projection.view(state)
+      current = START + 2_000
+      projection.view(state)
+      current = START + 3_000
+      projection.view(state)
+      expect(restoreSpy).toHaveBeenCalledTimes(0)
+
+      // Deserialized JSON checkpoint restores ONCE on first read, then 0 times thereafter.
+      const checkpoint = JSON.parse(JSON.stringify(state)) as unknown
+      projection.view(checkpoint)
+      current = START + 4_000
+      projection.view(checkpoint)
+      current = START + 5_000
+      projection.view(checkpoint)
+      expect(restoreSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      restoreSpy.mockRestore()
+    }
   })
 })

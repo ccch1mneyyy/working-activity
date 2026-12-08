@@ -55,6 +55,27 @@ describe('stall vocabulary', () => {
     expect(toActivityEvents(event('compaction/start', START))).toEqual([
       { kind: 'waiting-reason', at: START, reason: 'compaction' },
     ])
+    expect(toActivityEvents(event('compaction/start', START, { trigger: 'context-overflow' }))).toEqual([
+      { kind: 'waiting-reason', at: START, reason: 'compaction', overflow: true },
+    ])
+  })
+
+  it('maps compaction/end to compaction completion or stall clear on error', () => {
+    expect(toActivityEvents(event('compaction/end', START, { compactionId: 'c1', turn: 1 }))).toEqual([
+      { kind: 'compaction', at: START, fromEnd: true },
+    ])
+    expect(toActivityEvents(event('compaction/end', START, { compactionId: 'c1', turn: 1, error: 'cancelled' }))).toEqual([
+      { kind: 'waiting-cleared', at: START, reason: 'compaction' },
+    ])
+  })
+
+  it('preserves approval request ids on approval/asked and approval/decided', () => {
+    expect(toActivityEvents(event('approval/asked', START, { id: 'req-1', toolName: 'bash' }))).toEqual([
+      { kind: 'waiting-reason', at: START, reason: 'approval', requestId: 'req-1' },
+    ])
+    expect(toActivityEvents(event('approval/decided', START, { id: 'req-1', outcome: 'allowed-once' }))).toEqual([
+      { kind: 'waiting-cleared', at: START, requestId: 'req-1' },
+    ])
   })
 })
 
@@ -216,6 +237,40 @@ describe('HUD signal vocabulary', () => {
       kind: 'team-task', at: START,
       task: { id: 't1', status: 'in_progress', subject: 'fix' },
     }])
+    // Terminal team/member phases are accepted so members do not stay stuck active.
+    for (const phase of ['stopped', 'shutdown', 'removed', 'completed'] as const) {
+      expect(toActivityEvents(event('team/member', START, {
+        member: { id: 'm1', name: 'worker', phase },
+      }))).toEqual([{
+        kind: 'team-member', at: START,
+        member: { id: 'm1', name: 'worker', phase },
+      }])
+    }
+    // Subagent lifecycle completion via terminal catalog status or subagent-settled notice.
+    expect(toActivityEvents(event('subagent/catalog', START, {
+      childId: 's1', mode: 'one-shot', status: 'completed',
+    }))).toEqual([{ kind: 'subagent-end', at: START, subagentId: 's1' }])
+    expect(toActivityEvents(event('user/message', START, {
+      role: 'user',
+      source: { kind: 'subagent-settled', form: 'notice', summary: 'done', senderSessionId: 's1' },
+    }))).toEqual([{ kind: 'subagent-end', at: START, subagentId: 's1' }])
+  })
+
+  it('joins multiple text blocks in assistant/message with newlines and flags error turn/end', () => {
+    expect(toActivityEvents(event('assistant/message', START, {
+      turn: 1, step: 1,
+      message: {
+        role: 'assistant',
+        content: [
+          { type: 'text', text: 'Part 1' },
+          { type: 'text', text: '⏵ Part 2' },
+        ],
+      },
+    }))).toEqual([{ kind: 'assistant-settled', at: START, text: 'Part 1\n⏵ Part 2' }])
+
+    expect(toActivityEvents(event('turn/end', START, {
+      turn: 1, reason: { kind: 'error', error: { message: 'boom' } },
+    }))).toEqual([{ kind: 'turn-end', at: START, interrupted: false, failed: true }])
   })
 
   it('maps goal create/clear and plan mode', () => {

@@ -6,7 +6,7 @@
 
 import { describe, expect, it, beforeEach, afterEach } from 'vitest'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import { ActivityTracker, type TrackerConfig } from '../src/status.ts'
+import { ActivityTracker, detailFor, type TrackerConfig } from '../src/status.ts'
 import * as phrases from '../src/phrases.ts'
 import { setLangOverride } from '../src/lang.ts'
 
@@ -135,19 +135,42 @@ describe('ActivityTracker tool phases', () => {
     expect(tracker.stats()).toMatchObject({ toolCount: 1, toolMs: 3000 })
   })
 
-  it('flags a failed tool in the done line', () => {
+  it('flags a failed tool in the done line and during settled linger with ✗', () => {
     const clock = fixedClock()
     const tracker = new ActivityTracker(LIVE_CONFIG, clock.now)
     tracker.onSessionEvent(turnStart(clock.now()))
     tracker.onSessionEvent(toolCall(clock.now(), 'c1', 'read', JSON.stringify({ file_path: 'config.json' })))
+    clock.advance(120)
     tracker.onSessionEvent(toolResult(clock.now(), 'c1', true))
+    clock.advance(500)
+    const lingering = tracker.render()
+    expect(lingering.phase).toBe('thinking')
+    expect(lingering.line.startsWith('✗ ')).toBe(true)
+    expect(lingering.line).toContain('config.json')
+    expect(lingering.line).toContain('120ms')
+    expect(lingering.failed).toBe(true)
+
     tracker.onSessionEvent(turnEnd(clock.now()))
     const state = tracker.render()
     expect(state.phase).toBe('done')
+    expect(state.failed).toBe(true)
     // The failure prefix draws from the FAIL_PHRASES pool; assert the
     // failure semantics (not a success line) plus the tool fragment.
     expect(state.line).not.toContain('搞定')
     expect(state.line).toContain('config.json')
+  })
+
+  it('marks done as failed when turn/end carries an error reason', () => {
+    const clock = fixedClock()
+    const tracker = new ActivityTracker(LIVE_CONFIG, clock.now)
+    tracker.onSessionEvent(turnStart(clock.now()))
+    tracker.onSessionEvent(eventAt('turn/end', clock.now(), {
+      turn: 1,
+      reason: { kind: 'error', error: { message: 'boom', code: 'UNKNOWN' } },
+    }))
+    const state = tracker.render()
+    expect(state.phase).toBe('done')
+    expect(state.failed).toBe(true)
   })
 
   it('renders a summary at turn end with thinking/tool split', () => {
@@ -177,7 +200,7 @@ describe('ActivityTracker tool phases', () => {
 })
 
 describe('ActivityTracker minimal mode', () => {
-  it('renders plain functional labels without copy pools', () => {
+  it('renders plain functional labels without copy pools and keeps settled tool linger', () => {
     const clock = fixedClock()
     const tracker = new ActivityTracker(MINIMAL_CONFIG, clock.now)
     tracker.onSessionEvent(turnStart(clock.now()))
@@ -187,6 +210,35 @@ describe('ActivityTracker minimal mode', () => {
     expect(tracker.render().line).toBe('思考中 · 总1s')
     tracker.onSessionEvent(toolCall(clock.now(), 'c1', 'bash', JSON.stringify({ command: 'npm test' })))
     expect(tracker.render().line).toContain('bash npm test')
+    clock.advance(150)
+    tracker.onSessionEvent(toolResult(clock.now(), 'c1', false))
+    clock.advance(300)
+    expect(tracker.render().line).toBe('✓ bash npm test · 150ms')
+    tracker.onSessionEvent(toolCall(clock.now(), 'c2', 'bash', JSON.stringify({ command: 'npm run lint' })))
+    clock.advance(80)
+    tracker.onSessionEvent(toolResult(clock.now(), 'c2', true))
+    clock.advance(300)
+    const failedLinger = tracker.render()
+    expect(failedLinger.line).toBe('✗ bash npm run lint · 80ms')
+    expect(failedLinger.failed).toBe(true)
+  })
+})
+
+describe('detailFor and width-safe truncation', () => {
+  it('falls through to query/path/url/command on MCP tools lacking action/server keys', () => {
+    expect(detailFor('mcp__github__search_code', { query: 'workingActivity' }, 40)).toBe('workingActivity')
+    expect(detailFor('mcp__fs__read', { path: 'src/index.ts' }, 40)).toBe('src/index.ts')
+    expect(detailFor('mcp__web__fetch', { url: 'https://example.com' }, 40)).toBe('https://example.com')
+    expect(detailFor('mcp__shell__exec', { command: 'git status' }, 40)).toBe('git status')
+    expect(detailFor('mcp', { server: 'github' }, 40)).toBe('github')
+  })
+
+  it('truncates by grapheme and display column without splitting ZWJ emoji or variation selectors', () => {
+    const family = '👨‍👩‍👧‍👦'
+    const shortened = detailFor('read', { path: family.repeat(6) }, 7)
+    // Each ZWJ family emoji is 2 columns: 3 fit in budget 6 + '…' = 7 columns, zero split codepoints.
+    expect(shortened).toBe(`${family.repeat(3)}…`)
+    expect(detailFor('read', { path: '⚠⛔⏱'.repeat(4) }, 7)).toBe('⚠⛔⏱…')
   })
 })
 
@@ -256,6 +308,42 @@ describe('ActivityTracker English mode', () => {
     expect(tracker.render().line).toContain('Waiting for model')
     setLangOverride('zh')
     expect(tracker.render().line).toBe('等待模型响应 · 总1s')
+  })
+
+  it('updates cached tool verb, done prefix, and pending quip cleanly when /lang flips mid-flight', () => {
+    setLangOverride('zh')
+    const clock = fixedClock()
+    const tracker = new ActivityTracker(LIVE_CONFIG, clock.now)
+    tracker.onSessionEvent(turnStart(clock.now()))
+    tracker.onSessionEvent(toolCall(clock.now(), 'c1', 'read_file', JSON.stringify({ file_path: 'a.ts' })))
+    expect(tracker.render().label).toMatch(/\p{Script=Han}/u)
+
+    // Flip to English while the tool is running -> verb updates immediately with zero Han.
+    setLangOverride('en')
+    const runningEn = tracker.render()
+    expect(runningEn.label).not.toMatch(/\p{Script=Han}/u)
+    expect(runningEn.line).not.toMatch(/\p{Script=Han}/u)
+
+    // End the turn in zh, then flip to en while `done` -> prefix and summary both switch cleanly.
+    setLangOverride('zh')
+    clock.advance(200)
+    tracker.onSessionEvent(toolResult(clock.now(), 'c1', false))
+    tracker.onSessionEvent(turnEnd(clock.now()))
+    clock.advance(4000)
+    expect(tracker.render().line).toContain('1 工具')
+    setLangOverride('en')
+    const doneEn = tracker.render()
+    expect(doneEn.line).not.toMatch(/\p{Script=Han}/u)
+    expect(doneEn.line).toContain('1 tool')
+
+    // Pending interrupt quip also translates cleanly on /lang flip.
+    setLangOverride('zh')
+    tracker.onSessionEvent(turnStart(clock.now()))
+    tracker.onSessionEvent(reasoningDelta(clock.now()))
+    tracker.onInterrupted()
+    expect(phrases.CONTINUE_PHRASES).toContain(tracker.render().phrase)
+    setLangOverride('en')
+    expect(phrases.EN_CONTINUE_PHRASES).toContain(tracker.render().phrase)
   })
 })
 
@@ -469,6 +557,23 @@ describe('ActivityTracker one-off quips and live extras', () => {
     expect(tracker.render().phrase).not.toMatch(/小时|hour/)
     clock.advance(2_000) // 1s into the second hour bucket: re-armed
     expect(tracker.render().phrase).toMatch(/小时|hour/)
+  })
+
+  it('accumulates active time across separate turns/tasks for workRemindAt', () => {
+    const clock = mondayClock()
+    const tracker = new ActivityTracker({ ...EGG_FREE_CONFIG, workRemindAt: 1 }, clock.now)
+    // Task 1: 35 minutes of active work.
+    startThinking(tracker, clock)
+    clock.advance(35 * 60_000)
+    tracker.onSessionEvent(turnEnd(clock.now()))
+
+    // 10-minute idle break between tasks.
+    clock.advance(10 * 60_000)
+
+    // Task 2: 25m01s -> cumulative active work = 1h0m01s -> reminder fires!
+    startThinking(tracker, clock)
+    clock.advance(25 * 60_000 + 1_000)
+    expect(tracker.render().phrase).toMatch(/已连续工作 1 小时/)
   })
 
   it('keeps the thinking line stable (no ellipsis breathing)', () => {

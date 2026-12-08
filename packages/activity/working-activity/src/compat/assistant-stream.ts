@@ -27,7 +27,7 @@
  * of a replacement agent (`1 <= 100`) and silence the line forever, so the
  * cursor lives in a `WeakMap` keyed by the emitting agent — a new agent is a new
  * key and starts at its own revision 1 with no explicit reset anywhere.
- * @module @deepseek-ai/dsh-working-activity/compat/assistant-stream
+ * @module dsh-working-activity/compat/assistant-stream
  */
 
 import type { ActivityEvent, ActivityStreamKind } from '../activity-event.js'

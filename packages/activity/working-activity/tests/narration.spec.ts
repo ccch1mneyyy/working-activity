@@ -139,6 +139,31 @@ describe('extractNarration', () => {
     expect(extractNarration('没有标记的思考')).toBeNull()
     expect(extractNarration('')).toBeNull()
   })
+
+  it('stops before Markdown bold, backticks, contractions, and numbered lists after a period (Issue #11)', () => {
+    // Issue #11 comment #2 exact repro:
+    expect(extractNarration(
+      '⏵ Reading cwd validation and import route internals.**Investigating the harness',
+    )).toBe('Reading cwd validation and import route internals')
+    expect(extractNarration('⏵ Inspecting src/index.ts.`run` failed here')).toBe('Inspecting src/index.ts')
+    expect(extractNarration("⏵ Checking parser edge cases.I'll run tests next")).toBe('Checking parser edge cases')
+    expect(extractNarration('⏵ Checking parser edge cases.I will verify it now')).toBe('Checking parser edge cases')
+    expect(extractNarration('⏵ Checking parser edge cases.1. First verify schema')).toBe('Checking parser edge cases')
+    // Dotted paths and prerelease version numbers must remain intact.
+    expect(extractNarration(
+      '⏵ Upgrading baseline to v0.2.2-rc.5 and 0.2.3-alpha.4 in src/index.ts',
+    )).toBe('Upgrading baseline to v0.2.2-rc.5 and 0.2.3-alpha.4 in src/index.ts')
+  })
+
+  it('stops no-punctuation CJK→English prose leakage while keeping technical identifiers (Issue #11)', () => {
+    // Issue #11 original repro #1:
+    expect(extractNarration(
+      '⏵ 开始实施 #412 修复，先建任务清单再细读改动点Let me re-read the files',
+    )).toBe('开始实施 #412 修复，先建任务清单再细读改动点')
+    expect(extractNarration("⏵ 开始修样式I'll inspect WorkingLine.tsx")).toBe('开始修样式')
+    expect(extractNarration('⏵ 修复 API 和 README.md 拼写')).toBe('修复 API 和 README.md 拼写')
+    expect(extractNarration('⏵ 修一下WebUI样式')).toBe('修一下WebUI样式')
+  })
 })
 
 describe('ActivityTracker narration', () => {
@@ -216,6 +241,53 @@ describe('ActivityTracker narration', () => {
     expect(state.phase).toBe('tool')
     expect(state.line).toContain('⏵ 跑一下测试')
     expect(state.line).toContain('npm test')
+  })
+
+  it('does not promote an inline ⏵ to line-start when the 300-char stream buffer rolls over', () => {
+    const clock = fixedClock()
+    const tracker = new ActivityTracker(LIVE_CONFIG, clock.now)
+    tracker.onSessionEvent(turnStart(clock.now()))
+    // Stream >300 chars on one line with an inline `⏵ quoted` placed right at
+    // the slice(-300) boundary so a naive tail slice would promote it to `^⏵`.
+    tracker.onSessionEvent(textDelta(clock.now(), 'a'.repeat(120) + '⏵ quoted inline ' + 'b'.repeat(284)))
+    expect(tracker.render().line).not.toContain('quoted inline')
+    // Surrogate pairs near the rollover boundary must also stay intact, and a
+    // subsequent real line-start ⏵ still extracts cleanly.
+    tracker.onSessionEvent(textDelta(clock.now(), '🧧'.repeat(180)))
+    tracker.onSessionEvent(textDelta(clock.now(), '\n⏵ 真正的状态'))
+    expect(tracker.render().line).toContain('⏵ 真正的状态')
+  })
+
+  it('skips ⏵ extraction in streaming, settled, and live-overlay paths when narrate is false', () => {
+    const clock = fixedClock()
+    const tracker = new ActivityTracker({ ...LIVE_CONFIG, narrate: false }, clock.now)
+    tracker.onSessionEvent(turnStart(clock.now()))
+    tracker.onSessionEvent(textDelta(clock.now(), '⏵ 不该出现的流式文案\n正文'))
+    expect(tracker.render().line).not.toContain('不该出现的流式文案')
+    expect(tracker.render().line).not.toContain('⏵')
+
+    tracker.onEvent({ kind: 'assistant-settled', at: clock.now(), text: '⏵ 不该出现的落盘文案\n正文' })
+    expect(tracker.render().line).not.toContain('不该出现的落盘文案')
+
+    tracker.applyLiveState({ narration: '不该出现的叠加文案', lastChunkAt: clock.now() })
+    expect(tracker.render().line).not.toContain('不该出现的叠加文案')
+  })
+
+  it('recovers ⏵ from a non-first text block in a settled assistant/message', () => {
+    const clock = fixedClock()
+    const tracker = new ActivityTracker(LIVE_CONFIG, clock.now)
+    tracker.onSessionEvent(turnStart(clock.now()))
+    tracker.onSessionEvent(eventAt('assistant/message', clock.now(), {
+      turn: 1, step: 1,
+      message: {
+        role: 'assistant',
+        content: [
+          { type: 'text', text: 'First block.' },
+          { type: 'text', text: '⏵ 第二块里的状态' },
+        ],
+      },
+    }))
+    expect(tracker.render().line).toContain('⏵ 第二块里的状态')
   })
 })
 

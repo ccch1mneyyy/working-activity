@@ -89,9 +89,46 @@ describe('task elapsed', () => {
     state.onEvent({ kind: 'assistant-settled', at: now(), usage: { inputTokens: 100, outputTokens: 50 } })
     state.onEvent({ kind: 'turn-end', at: now() })
 
-    const line = state.render(now()).line
-    expect(line).toContain('2 工具')
-    expect(line).toContain('🔥 150')
-    expect(line).toContain('总4s')
+    const rendered = state.render(now())
+    expect(rendered.toolCount).toBe(2)
+    expect(rendered.line).toContain('2 工具')
+    expect(rendered.line).toContain('🔥 150')
+    expect(rendered.line).toContain('总4s')
+  })
+
+  it('closes task cleanly on interrupted turn even if a steering next-step splice was missed', () => {
+    const { tick, now, state } = tracker()
+    state.onEvent({ kind: 'turn-start', at: now() })
+    state.onEvent({ kind: 'queue-change', at: now(), target: 'next-step', delta: 1 })
+    tick(2_000)
+    state.onEvent({ kind: 'turn-end', at: now(), interrupted: true })
+    tick(5_000)
+    // Task closed on abort -> elapsed stays frozen at 2s and next turn starts a new task.
+    expect(state.render(now()).taskElapsedMs).toBe(2_000)
+    state.onEvent({ kind: 'turn-start', at: now() })
+    expect(state.render(now()).taskStartedAt).toBe(START + 7_000)
+  })
+
+  it('starts a clean new task when turn-start follows an unclosed crashed turn', () => {
+    const { tick, now, state } = tracker()
+    state.onEvent({ kind: 'turn-start', at: now() })
+    state.onEvent({ kind: 'tool-start', at: now(), callId: 'c1', name: 'bash', arguments: '{}' })
+    tick(1_000)
+    state.onEvent({ kind: 'tool-end', at: now(), callId: 'c1', failed: false })
+    // Crash: no turn-end arrives; 2 hours later a new turn begins.
+    tick(2 * 3_600_000)
+    const t2 = now()
+    state.onEvent({ kind: 'turn-start', at: t2 })
+    expect(state.render(t2).taskStartedAt).toBe(t2)
+    expect(state.render(t2).taskElapsedMs).toBe(0)
+  })
+
+  it('renders pre-turn running status without a bogus 总0s suffix', () => {
+    const { now, state } = tracker()
+    state.onAgentStatus('running')
+    const rendered = state.render(now())
+    expect(rendered.phase).toBe('waiting')
+    expect(rendered.taskStartedAt).toBeUndefined()
+    expect(rendered.line).not.toContain('总0s')
   })
 })

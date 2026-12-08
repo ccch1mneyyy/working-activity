@@ -5,8 +5,9 @@
 
 import { describe, expect, it, beforeEach, afterEach } from 'vitest'
 import {
-  actionFor, fmtDuration, isGitTool, isNight, pickPhrase, thinkingPhrase,
-  waitingPhrase,
+  actionFor, EN_FALLBACK_ACTIONS, EN_NIGHT_PHRASES, EN_THINKING_TIERS,
+  fmtDuration, isGitTool, isNight, NIGHT_PHRASES, pickPhrase, thinkingPhrase,
+  THINKING_TIERS, waitingPhrase,
 } from '../src/phrases.ts'
 import { setLangOverride } from '../src/lang.ts'
 
@@ -43,19 +44,48 @@ describe('thinkingPhrase', () => {
     expect(phrases.size).toBeGreaterThan(10)
   })
 
-  it('switches to the long-thinking tiers as elapsed grows', () => {
-    const thirty = thinkingPhrase(31_000)
-    expect(thirty.length).toBeGreaterThan(0)
-    const minute = thinkingPhrase(61_000)
-    expect(minute.length).toBeGreaterThan(0)
-    const five = thinkingPhrase(301_000)
-    expect(five.length).toBeGreaterThan(0)
+  it('switches to the 30s, 60s, and 300s long-thinking tiers as elapsed grows', () => {
+    const tier30 = new Set(THINKING_TIERS[0]!.pool)
+    const tier60 = new Set(THINKING_TIERS[1]!.pool)
+    const tier300 = new Set(THINKING_TIERS[2]!.pool)
+    for (let seed = 0; seed < 30; seed++) {
+      expect(tier30.has(thinkingPhrase(31_000, undefined, false, undefined, { seed, slot: 0 }))).toBe(true)
+      expect(tier60.has(thinkingPhrase(61_000, undefined, false, undefined, { seed, slot: 0 }))).toBe(true)
+      expect(tier300.has(thinkingPhrase(301_000, undefined, false, undefined, { seed, slot: 0 }))).toBe(true)
+    }
+    setLangOverride('en')
+    const en30 = new Set(EN_THINKING_TIERS[0]!.pool)
+    const en60 = new Set(EN_THINKING_TIERS[1]!.pool)
+    const en300 = new Set(EN_THINKING_TIERS[2]!.pool)
+    for (let seed = 0; seed < 30; seed++) {
+      expect(en30.has(thinkingPhrase(31_000, undefined, false, undefined, { seed, slot: 0 }))).toBe(true)
+      expect(en60.has(thinkingPhrase(61_000, undefined, false, undefined, { seed, slot: 0 }))).toBe(true)
+      expect(en300.has(thinkingPhrase(301_000, undefined, false, undefined, { seed, slot: 0 }))).toBe(true)
+    }
+  })
+
+  it('still mixes night copy when customPhrases are configured', () => {
+    const zhSeen = new Set<string>()
+    for (let seed = 0; seed < 500; seed++) {
+      zhSeen.add(thinkingPhrase(0, undefined, true, ['自定义夜猫子'], { seed, slot: 0 }))
+    }
+    expect(zhSeen).toContain('自定义夜猫子')
+    expect(NIGHT_PHRASES.some(p => zhSeen.has(p))).toBe(true)
+
+    setLangOverride('en')
+    const enSeen = new Set<string>()
+    for (let seed = 0; seed < 500; seed++) {
+      enSeen.add(thinkingPhrase(0, undefined, true, ['custom night'], { seed, slot: 0 }))
+    }
+    expect(enSeen).toContain('custom night')
+    expect(EN_NIGHT_PHRASES.some(p => enSeen.has(p))).toBe(true)
   })
 })
 
 describe('actionFor', () => {
-  it('maps known tool names to playful verbs', () => {
+  it('maps known tool names to playful verbs (including pwsh)', () => {
     expect(actionFor('bash')).toMatch(/跑|命令|敲|终端|执行|bash/)
+    expect(actionFor('pwsh')).toMatch(/跑|命令|敲|终端|执行|bash/)
     expect(actionFor('read_file')).toMatch(/读|看|翻|瞄|康/)
   })
 
@@ -75,8 +105,11 @@ describe('isGitTool', () => {
     expect(isGitTool('gh')).toBe(true)
   })
 
-  it('detects git inside shell commands', () => {
+  it('detects git inside shell commands (including exec/run and args.cmd)', () => {
     expect(isGitTool('bash', { command: 'git status' })).toBe(true)
+    expect(isGitTool('exec', { command: 'git diff' })).toBe(true)
+    expect(isGitTool('run', { cmd: 'git log -n 5' })).toBe(true)
+    expect(isGitTool('pwsh', { cmd: 'git status' })).toBe(true)
     expect(isGitTool('bash', { command: 'npm test' })).toBe(false)
     expect(isGitTool('bash', {})).toBe(false)
   })
@@ -126,11 +159,19 @@ describe('English pools', () => {
     expect(phrases.size).toBeGreaterThan(5)
   })
 
-  it('maps tools to English verbs without Han', () => {
+  it('maps tools and all parity aliases to dedicated English verbs without fallback', () => {
     setLangOverride('en')
-    expect(actionFor('bash')).not.toMatch(/\p{Script=Han}/u)
-    expect(actionFor('read_file')).not.toMatch(/\p{Script=Han}/u)
-    expect(actionFor('web_search')).not.toMatch(/\p{Script=Han}/u)
+    const fallbacks = new Set(EN_FALLBACK_ACTIONS)
+    const aliases = [
+      'bash', 'pwsh', 'read_file', 'web_search',
+      'ffgrep', 'fffind', 'search-layer', 'get_search_content',
+      'batch_web_fetch', 'agent_browser', 'chrome_devtools',
+    ]
+    for (const tool of aliases) {
+      const verb = actionFor(tool, undefined, { seed: 42, slot: 0 })
+      expect(verb, `${tool} should not have Han`).not.toMatch(/\p{Script=Han}/u)
+      expect(fallbacks.has(verb), `${tool} fell back to generic verb "${verb}"`).toBe(false)
+    }
     expect(actionFor('mystery_tool_xyz')).not.toMatch(/\p{Script=Han}/u)
   })
 

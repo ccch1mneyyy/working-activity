@@ -14,19 +14,15 @@
  *
  * The state machine itself lives in `./status.ts` (pure, clock-injected); this
  * module only wires events, the render tick, and the two sinks.
- * @module @deepseek-ai/dsh-working-activity
+ * @module dsh-working-activity
  */
 
-import { appendFile } from 'node:fs/promises'
+import { appendFile, mkdir, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Session } from '@deepseek-ai/dsh-session'
-// Namespace value import: `appendPluginRecord` is absent from the older host
-// corridors this package still supports, and a named import would fail their
-// ESM link step. A missing property simply degrades to the legacy append.
-import * as dshSession from '@deepseek-ai/dsh-session'
 // Type-only: resolves the agent/status cordis event declaration.
 import type { Agent } from '@deepseek-ai/dsh-agent'
 // Type-only: resolves ctx.systemPrompt for the narration section injection.
@@ -34,11 +30,16 @@ import type {} from '@deepseek-ai/dsh-system-prompt'
 import { ActivityTracker } from './status.js'
 import type { TrackerConfig } from './status.js'
 import { feedStreamFrame } from './compat/assistant-stream.js'
-import { createActivityProjection, ACTIVITY_PROJECTION_KEY } from './projection.js'
+import { resolvePluginRecordHelpers } from './compat/session-store.js'
+import {
+  createActivityProjection,
+  ACTIVITY_PROJECTION_KEY,
+  type LiveActivityOverlay,
+} from './projection.js'
 import { registerActivityEventType } from './registration.js'
 import { langNow, setLangOverride, t } from './lang.js'
 import { DEFAULT_PRESET } from './frames.js'
-import { featureOn, type FeatureFlag } from './config.js'
+import { featureOn, normalizeThresholds, type FeatureFlag } from './config.js'
 import type { ActivityState } from './status.js'
 import type { ActivityStatusEvent } from './events.js'
 // Re-export the event type + SessionEventMap merge: the package root must carry
@@ -59,7 +60,7 @@ export type Config = {
    *  keep this off there unless the consumer supports it. The live status line
    *  (TUI slot / Web projection) is unaffected by this flag. */
   publish?: boolean
-  /** Status render tick interval in ms. */
+  /** Status render tick interval in ms (0 = event-only mode, disabling timers). */
   tickMs?: number
   /** Minimum interval in ms between published events while the line is stable. */
   publishIntervalMs?: number
@@ -106,7 +107,10 @@ export type Config = {
 export const Config: Schemastery<Config> = z.object({
   phrases: z.boolean().default(true),
   publish: z.boolean().default(false),
-  tickMs: z.number().step(50).min(100).max(5000).default(500),
+  tickMs: z.union([
+    z.const(0),
+    z.number().step(50).min(100).max(5000),
+  ]).default(500),
   publishIntervalMs: z.number().step(500).min(500).max(30_000).default(2000),
   detailLimit: z.number().step(1).min(8).max(120).default(40),
   customActions: z.dict(z.array(z.string())).default({}),
@@ -154,6 +158,34 @@ interface ResolvedConfig {
   contextDangerAt: number
 }
 
+/** Maximum size of `working-activity-debug.log` before truncation (512 KB). */
+const DEBUG_LOG_MAX_BYTES = 512 * 1024
+
+/** Structural view of `ProjectionHandle<S>` returned by `sessionProjections.register()` on DSH 0.2.2+. */
+interface ProjectionHandleLike {
+  stateOf(session: Session): unknown
+  dispose?: () => void | Promise<void>
+}
+
+/** Structural view of `ctx.sessionProjections` across 0.1.x–0.2.x corridors. */
+interface ProjectionRegistryLike {
+  register(definition: unknown): unknown
+  /** Present on 0.1.7–0.2.1; deprecated on 0.2.2+ in favor of `ProjectionHandle.stateOf`. */
+  stateOf?: (session: Session, key: string) => unknown
+}
+
+function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
+  return value !== null
+    && (typeof value === 'object' || typeof value === 'function')
+    && typeof (value as { then?: unknown }).then === 'function'
+}
+
+function isProjectionHandle(value: unknown): value is ProjectionHandleLike {
+  return value !== null
+    && typeof value === 'object'
+    && typeof (value as { stateOf?: unknown }).stateOf === 'function'
+}
+
 /**
  * Wire the working-activity plugin.
  * @param ctx - Cordis context (agent loop + session services composed).
@@ -166,9 +198,20 @@ export function apply(ctx: Context, config: Config = {}): void {
   // it also protects READING logs written by an earlier publish:true era
   // in processes where publishing itself is off. See registration.ts.
   registerActivityEventType()
+  const mode = config.mode ?? 'lively'
+  const features = config.features ?? {}
+  const explicitFeaturePhrases = features.phrases
+  // Preserve explicit `features.phrases: true` even when `mode: 'minimal'`,
+  // while keeping explicit `phrases: false` or `features.phrases: false` authoritative.
+  const phrasesEnabled = typeof explicitFeaturePhrases === 'boolean'
+    ? (config.phrases === false ? false : explicitFeaturePhrases)
+    : (config.phrases ?? mode !== 'minimal')
+  const thresholds = normalizeThresholds({
+    contextWarnAt: config.contextWarnAt ?? 80,
+    contextDangerAt: config.contextDangerAt ?? 95,
+  })
   const resolved: ResolvedConfig = {
-    // `mode: minimal` renders functional labels only (pi extension parity).
-    phrases: config.phrases ?? config.mode !== 'minimal',
+    phrases: phrasesEnabled,
     publish: config.publish ?? false,
     tickMs: config.tickMs ?? 500,
     publishIntervalMs: config.publishIntervalMs ?? 2000,
@@ -177,15 +220,15 @@ export function apply(ctx: Context, config: Config = {}): void {
     lang: config.lang ?? 'auto',
     customActions: config.customActions ?? {},
     frames: config.frames ?? DEFAULT_PRESET,
-    mode: config.mode ?? 'lively',
-    features: config.features ?? {},
+    mode,
+    features,
     customPhrases: config.customPhrases ?? [],
     showTokPerSec: config.showTokPerSec ?? false,
     workRemindAt: config.workRemindAt ?? 0,
     debugLog: config.debugLog ?? false,
     hud: config.hud ?? true,
-    contextWarnAt: config.contextWarnAt ?? 80,
-    contextDangerAt: config.contextDangerAt ?? 95,
+    contextWarnAt: thresholds.contextWarnAt ?? 80,
+    contextDangerAt: thresholds.contextDangerAt ?? 95,
   }
   // Trace target for {@link traceLine}: `~/.dsh-tui` mirrors where the UI keeps
   // this plugin's config file; the env var redirects it (tests, bug reports).
@@ -259,9 +302,10 @@ export function apply(ctx: Context, config: Config = {}): void {
   const fileLike = { features: resolved.features, mode: resolved.mode }
   const on = (name: FeatureFlag): boolean => featureOn(fileLike, name)
   const trackerConfig: TrackerConfig = {
-    phrases: resolved.phrases && on('phrases'),
+    phrases: resolved.phrases,
     detailLimit: resolved.detailLimit,
     showIdle: false,
+    narrate: resolved.narrate,
     features: {
       rareEggs: on('rareEggs'),
       weekend: on('weekend'),
@@ -298,44 +342,97 @@ export function apply(ctx: Context, config: Config = {}): void {
   // object rather than a version probe.
   //
   // The live narration overlay is keyed by the projection's own state object:
-  // `stateOf` is the only way back from a session to the state a read will see,
-  // and it exists on the current line but not on the rc.6-era registry — there
-  // the overlay stays empty and settled-message narration carries the line.
-  const liveNarration = new WeakMap<object, { narration?: string; lastChunkAt?: number; firstTokenAt?: number }>()
-  /** The registry, once injected: `stateOf` is how the overlay finds its state. */
-  let projectionService: { stateOf?: (session: Session, key: string) => unknown } | undefined
+  // on DSH 0.2.2+ we read it through `ProjectionHandle.stateOf(session)` (zero
+  // deprecation warnings); older 0.1.7–0.2.1 registries fall back to
+  // `projectionService.stateOf(session, key)`.
+  const liveNarration = new WeakMap<object, LiveActivityOverlay>()
+  let projectionService: ProjectionRegistryLike | undefined
+  let projectionHandle: ProjectionHandleLike | undefined
+  let awaitingProjectionHandle = false
+
+  /** Read the current folded state object for `session` across 0.1.7–0.2.3+ registries. */
+  const projectionStateOf = (session: Session): unknown => {
+    if (projectionHandle !== undefined) return projectionHandle.stateOf(session)
+    // On 0.2.2+ while registration's promise is settling, avoid calling
+    // deprecated `registry.stateOf(session, key)`.
+    if (awaitingProjectionHandle) return undefined
+    return projectionService?.stateOf?.(session, ACTIVITY_PROJECTION_KEY)
+  }
 
   /**
-   * Publish the tracker's live-only facts for the projected value to overlay.
+   * Publish (or clear) the tracker's live-only facts for the projected value to overlay.
    *
-   * The narration AND the first-token instant: deltas never fold on the
-   * current host line, so without the latter the projected line stays in the
-   * waiting pool for the whole generation while the model is already writing.
+   * When the tracker's live overlay is empty (e.g. after `stream-reset` / abandon),
+   * delete any prior entry on `state` so stale narration or `firstTokenAt` never lingers.
    */
   const noteLiveOverlay = (session: Session, tracker: ActivityTracker): void => {
-    const state = projectionService?.stateOf?.(session, ACTIVITY_PROJECTION_KEY)
+    const state = projectionStateOf(session)
     if (state === null || typeof state !== 'object') return
     const overlay = tracker.liveState()
-    if (overlay.narration === undefined && overlay.firstTokenAt === undefined) return
+    if (
+      overlay.narration === undefined
+      && overlay.firstTokenAt === undefined
+      && overlay.tokBuf === undefined
+    ) {
+      liveNarration.delete(state)
+      return
+    }
     liveNarration.set(state, overlay)
   }
 
   ctx.inject(['sessionProjections'] as never, ((projectionCtx: Context) => {
     const registry = (projectionCtx as unknown as {
-      sessionProjections?: {
-        register(definition: unknown): () => void
-        /** Present on the current line; the rc.6-era registry has no state read. */
-        stateOf?: (session: Session, key: string) => unknown
-      }
+      sessionProjections?: ProjectionRegistryLike
     }).sessionProjections
     if (registry === undefined) return
     projectionService = registry
-    registry.register(createActivityProjection({
+    let active = true
+    let syncDisposer: (() => unknown) | undefined
+    const registration = registry.register(createActivityProjection({
       trackerConfig,
       customActions: resolved.customActions,
       lang: langNow,
       live: state => (state !== null && typeof state === 'object' ? liveNarration.get(state) : undefined),
     }))
+    if (typeof registration === 'function') {
+      syncDisposer = registration as () => unknown
+    }
+    projectionCtx.effect?.(() => () => {
+      active = false
+      const handle = projectionHandle
+      projectionHandle = undefined
+      awaitingProjectionHandle = false
+      if (projectionService === registry) projectionService = undefined
+      if (handle?.dispose !== undefined) {
+        void Promise.resolve(handle.dispose()).catch(() => {})
+      } else if (syncDisposer !== undefined) {
+        void Promise.resolve(syncDisposer()).catch(() => {})
+      }
+    }, 'working-activity projection handle')
+    if (isProjectionHandle(registration)) {
+      projectionHandle = registration
+      return
+    }
+    if (isPromiseLike(registration)) {
+      awaitingProjectionHandle = true
+      return Promise.resolve(registration).then(
+        (resolvedHandle) => {
+          awaitingProjectionHandle = false
+          if (!active) {
+            if (isProjectionHandle(resolvedHandle) && resolvedHandle.dispose !== undefined) {
+              void Promise.resolve(resolvedHandle.dispose()).catch(() => {})
+            }
+            return
+          }
+          if (isProjectionHandle(resolvedHandle)) {
+            projectionHandle = resolvedHandle
+          }
+        },
+        () => {
+          awaitingProjectionHandle = false
+        },
+      )
+    }
   }) as never)
 
   const runtimeFor = (session: Session): SessionRuntime => {
@@ -362,20 +459,17 @@ export function apply(ctx: Context, config: Config = {}): void {
    * Arm the next redraw, if this line has one coming.
    *
    * The tracker knows when its own line can next change (`nextWakeAt`), so an
-   * idle or settled line arms nothing at all — the idle CPU of a permanent
-   * 500 ms interval is what issue #14 reported. Live phases are additionally
-   * capped at the configured tick so a wrong estimate can only make the line
-   * fresher, never staler.
+   * idle or settled line arms nothing at all — and `tickMs: 0` runs strictly
+   * event-driven with zero timers even when a sink is active. Live phases sleep
+   * straight to `nextWakeAt` without an artificial 500 ms wake cap.
    */
   const armTimer = (runtime: SessionRuntime): void => {
-    if (!hasLineSink) return
+    if (!hasLineSink || resolved.tickMs === 0) return
     stopTimer(runtime)
     const nowMs = Date.now()
     const wakeAt = runtime.tracker.nextWakeAt(nowMs)
     if (wakeAt === undefined) return
-    const phase = runtime.tracker.render(nowMs).phase
-    const live = phase !== 'idle' && phase !== 'done'
-    const delayMs = Math.max(0, live ? Math.min(wakeAt - nowMs, resolved.tickMs) : wakeAt - nowMs)
+    const delayMs = Math.max(0, wakeAt - nowMs)
     runtime.timer = setTimeout(() => {
       runtime.timer = undefined
       publish(runtime, runtime.tracker.render())
@@ -401,11 +495,13 @@ export function apply(ctx: Context, config: Config = {}): void {
     if (runtime.timer === undefined) armTimer(runtime)
   }
 
+  let debugDirReady = false
+  let debugWriteChain = Promise.resolve()
+
   /**
    * Append one JSON line per distinct rendered line to the debug log (opt-in:
-   * {@link Config.debugLog}). The trace carries the derivation inputs — phase,
-   * copy pool, slot — because the line itself is derived, so this file is the
-   * only place "why did it say THAT" can be answered from.
+   * {@link Config.debugLog}). Creates the parent directory on first write and
+   * caps/truncates the file at 512 KB so long-running hosts never grow without bound.
    */
   const traceLine = (logPath: string, runtime: SessionRuntime, state: ActivityState): void => {
     if (state.line === runtime.lastLoggedLine) return
@@ -417,7 +513,24 @@ export function apply(ctx: Context, config: Config = {}): void {
       line: state.line,
       ...runtime.tracker.describe(at),
     }
-    void appendFile(logPath, `${JSON.stringify(entry)}\n`, 'utf8').catch(() => {
+    const serialized = `${JSON.stringify(entry)}\n`
+    debugWriteChain = debugWriteChain.then(async () => {
+      if (!debugDirReady) {
+        await mkdir(dirname(logPath), { recursive: true })
+        debugDirReady = true
+      }
+      let existingSize = 0
+      try {
+        existingSize = (await stat(logPath)).size
+      } catch {
+        // File does not exist yet — appendFile creates it.
+      }
+      if (existingSize >= DEBUG_LOG_MAX_BYTES) {
+        await writeFile(logPath, serialized, 'utf8')
+      } else {
+        await appendFile(logPath, serialized, 'utf8')
+      }
+    }).catch(() => {
       // A debug log that cannot be written (permissions, disk full) must
       // never break the line itself.
     })
@@ -426,12 +539,11 @@ export function apply(ctx: Context, config: Config = {}): void {
   /**
    * Durable-record sink available on the current host line.
    *
-   * `appendPluginRecord` was added on DSH 0.2.x; older corridors export no
-   * such function and are detected structurally (the namespace property is
-   * missing), so one build serves both.
+   * `appendPluginRecord` lives on `@deepseek-ai/dsh-session` (0.2.0–0.2.2) and
+   * moves to `@deepseek-ai/dsh-session-store` on 0.2.3+; older 0.1.x corridors
+   * export neither and gracefully fall back to the legacy `activity/status` event.
    */
-  type PluginRecordAppender = (session: Session, type: string, data: unknown) => unknown
-  const appendPluginRecord = (dshSession as { appendPluginRecord?: PluginRecordAppender }).appendPluginRecord
+  const { appendPluginRecord } = resolvePluginRecordHelpers()
   const PLUGIN_RECORD_TYPE = 'plugin:working-activity/status'
 
   /** Publish one rendered snapshot: TUI slot update + throttled session event. */
@@ -443,6 +555,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     // describe a LATER tracker state after a fast event burst.
     if (debugLogPath !== undefined) traceLine(debugLogPath, runtime, state)
     queueMicrotask(() => {
+      if (!runtimes.has(runtime.session)) return
       const line = state.phase === 'idle' ? undefined : state.line
       if (runtime.session === slotSession) promptHandle?.set(line)
       if (!resolved.publish) return
@@ -490,7 +603,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     // the previous cell and a read right after a durable event (a tool
     // starting, say) would lose the freshest `⏵` line until the next frame.
     noteLiveOverlay(session, runtime.tracker)
-    feed(runtime, runtime.tracker.render())
+    if (hasLineSink) feed(runtime, runtime.tracker.render())
   })
 
   // Live model output. On the current host line the durable `assistant/chunk`
@@ -510,26 +623,35 @@ export function apply(ctx: Context, config: Config = {}): void {
     // would never carry the model's own `⏵` words — nor learn that the first
     // token already arrived (frames never fold; see src/projection.ts).
     noteLiveOverlay(agent.session, runtime.tracker)
-    feed(runtime, runtime.tracker.render())
+    if (hasLineSink) feed(runtime, runtime.tracker.render())
   }) as never)
 
   ctx.on('session/disposed', (session) => {
     const runtime = runtimes.get(session)
     if (runtime !== undefined) stopTimer(runtime)
     runtimes.delete(session)
-    if (slotSession === session) slotSession = undefined
+    if (slotSession === session) {
+      slotSession = undefined
+      promptHandle?.set(undefined)
+    }
   })
 
   ctx.on('agent/status', ({ agent, status }) => {
     const runtime = runtimeFor(agent.session)
     runtime.tracker.onAgentStatus(status)
-    feed(runtime, runtime.tracker.render())
+    if (hasLineSink) feed(runtime, runtime.tracker.render())
   })
 
   // No interval: each session's next redraw is armed from its own tracker
   // (`nextWakeAt`), so idle and settled lines hold no timer at all. The effect
-  // disposer stops every pending wake-up when this fiber unloads.
+  // disposer stops every pending wake-up and drops retained references on unload.
   ctx.effect(() => () => {
     for (const runtime of runtimes.values()) stopTimer(runtime)
+    runtimes.clear()
+    slotSession = undefined
+    promptHandle?.set(undefined)
+    projectionHandle = undefined
+    projectionService = undefined
+    awaitingProjectionHandle = false
   }, 'working-activity session timers')
 }

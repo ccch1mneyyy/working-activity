@@ -30,7 +30,7 @@
  * containing the other — and legacy logs used a content-block `isError`. Do not
  * "simplify" {@link resultFailed} down to a single signal.
  *
- * @module @deepseek-ai/dsh-working-activity/compat/tool-result
+ * @module dsh-working-activity/compat/tool-result
  */
 
 /**

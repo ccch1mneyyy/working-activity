@@ -8,6 +8,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { ActivityTracker, type TrackerConfig } from '../src/status.ts'
 import { setLangOverride } from '../src/lang.ts'
 
@@ -94,6 +95,50 @@ describe('workload badges', () => {
     const line = state.render(START + 110).line
     expect(line).toContain('1 团队')
     expect(line).not.toContain('子代理')
+  })
+
+  it('recognizes 0.2.2+ continuable subagents as teammates and clears terminal members/subagents', () => {
+    const state = tracker()
+    const ev = (type: string, data: Record<string, unknown>): SessionEvent =>
+      ({ type, seq: 0, time: START + 100, data }) as unknown as SessionEvent
+
+    // 0.2.2+ graduated agent-team: continuable child in subagent/catalog (no team/member needed).
+    state.onSessionEvent(ev('subagent/catalog', { childId: 'mate-1', mode: 'continuable', label: 'audit' }))
+    expect(state.render(START + 100).line).toContain('1 团队')
+
+    // Deduplicates if historical team/member also reports the same id.
+    state.onSessionEvent(ev('team/member', { member: { id: 'mate-1', name: 'audit', phase: 'active' } }))
+    expect(state.render(START + 110).line).toContain('1 团队')
+
+    // Terminal team/member phase removes the member cleanly.
+    state.onSessionEvent(ev('team/member', { member: { id: 'mate-1', name: 'audit', phase: 'stopped' } }))
+    expect(state.render(START + 120).line).not.toContain('团队')
+
+    // One-shot subagent appears and then clears on durable subagent-settled notice.
+    state.onSessionEvent(ev('subagent/catalog', { childId: 'sub-1', mode: 'one-shot', label: 'grep' }))
+    expect(state.render(START + 130).line).toContain('1 子代理')
+    state.onSessionEvent(ev('user/message', {
+      role: 'user',
+      source: { kind: 'subagent-settled', form: 'notice', summary: 'done', senderSessionId: 'sub-1' },
+    }))
+    expect(state.render(START + 140).line).not.toContain('子代理')
+  })
+
+  it('surfaces teamTasks progress in HUD and ignores deleted tasks', () => {
+    const state = tracker()
+    state.onEvent({ kind: 'team-task', at: START + 100, task: { id: 't1', status: 'completed', subject: 'A' } })
+    state.onEvent({ kind: 'team-task', at: START + 110, task: { id: 't2', status: 'in_progress', subject: 'B' } })
+    state.onEvent({ kind: 'team-task', at: START + 120, task: { id: 't3', status: 'pending', subject: 'C' } })
+    state.onEvent({ kind: 'team-task', at: START + 130, task: { id: 't4', status: 'deleted', subject: 'D' } })
+    expect(state.render(START + 130).line).toContain('1/3 团队任务')
+
+    setLangOverride('en')
+    expect(state.render(START + 130).line).toContain('1/3 team tasks')
+
+    // Gated by features.team: false.
+    const hidden = tracker({ ...CONFIG, features: { team: false } })
+    hidden.onEvent({ kind: 'team-task', at: START + 100, task: { id: 't1', status: 'completed', subject: 'A' } })
+    expect(hidden.render(START + 100).line).not.toContain('team')
   })
 
   it('shows goal rounds and plan mode', () => {

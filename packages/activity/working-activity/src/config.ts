@@ -5,10 +5,11 @@
  * the pure parser here to honor `mode` / `features` / `customPhrases` /
  * `customActions` without duplicating validation. No I/O — filesystem
  * ownership stays with the host.
- * @module @deepseek-ai/dsh-working-activity/config
+ * @module dsh-working-activity/config
  */
 
 import { DEFAULT_PRESET, isPresetName } from './frames.js'
+import { langNow, type Lang } from './lang.js'
 
 /**
  * Feature flags that can be switched independently (pi extension parity).
@@ -60,6 +61,36 @@ export const FEATURE_LABELS: Record<FeatureFlag, string> = {
   goal: '目标进度',
   plan: '计划模式',
   queue: '输入排队',
+}
+
+/** English labels for the settings panel / docs. */
+export const EN_FEATURE_LABELS: Record<FeatureFlag, string> = {
+  phrases: 'Playful copy',
+  rareEggs: 'Rare easter eggs',
+  nightPhrases: 'Night-owl copy',
+  weekend: 'Weekend greetings',
+  holidays: 'Holiday eggs',
+  combo: 'Tool streak',
+  failPhrases: 'Failure copy',
+  modelQuips: 'Model-switch quips',
+  continuePhrases: 'Resume quips',
+  context: 'Context pressure',
+  todos: 'Todo progress',
+  jobs: 'Background jobs',
+  subagents: 'Subagents',
+  team: 'Agent Teams',
+  goal: 'Goal progress',
+  plan: 'Plan mode',
+  queue: 'Queued input',
+}
+
+/**
+ * Localized human label for one feature flag.
+ * @param flag - Feature flag name.
+ * @param lang - Target language (defaults to active {@link langNow}).
+ */
+export function featureLabel(flag: FeatureFlag, lang: Lang = langNow()): string {
+  return lang === 'en' ? EN_FEATURE_LABELS[flag] : FEATURE_LABELS[flag]
 }
 
 /** The file-based config, same keys as the pi extension. */
@@ -134,7 +165,7 @@ export function parseWorkingActivityConfig(text: string): ConfigReadResult {
     return {
       config: { ...DEFAULT_ACTIVITY_CONFIG },
       raw: {},
-      error: '配置根节点必须是 JSON 对象',
+      error: langNow() === 'en' ? 'Config root must be a JSON object' : '配置根节点必须是 JSON 对象',
     }
   }
   const raw = parsed as Record<string, unknown>

@@ -14,9 +14,10 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ActivityTracker, type ActivityEvent, type TrackerConfig } from '../src/status.ts'
 import {
-  APPROVAL_PHRASES, COMPACTION_START_PHRASES, CONTINUE_PHRASES, FAIL_PHRASES,
-  MODEL_QUIPS, NIGHT_PHRASES, RETRY_PHRASES,
+  APPROVAL_PHRASES, COMPACT_PHRASES, COMPACTION_START_PHRASES, CONTINUE_PHRASES, FAIL_PHRASES,
+  MODEL_QUIPS, NIGHT_PHRASES, OVERFLOW_PHRASES, RETRY_PHRASES,
 } from '../src/phrases.ts'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { setLangOverride } from '../src/lang.ts'
 
 beforeEach(() => setLangOverride('zh'))
@@ -119,11 +120,98 @@ describe('stall copy', () => {
     tracker.onEvent({ kind: 'turn-start', at: clock.now() })
     tracker.onEvent({ kind: 'waiting-reason', at: clock.now(), reason: 'retry' })
     clock.advance(1_000)
-    const first = tracker.render().line
+    const first = tracker.render()
+    expect(first.stalled).toBe('retry')
     const restored = ActivityTracker.restore(CONFIG, clock.now, undefined, tracker.snapshot())
-    expect(restored.render().line).toBe(first)
+    expect(restored.render().line).toBe(first.line)
+    expect(restored.render().stalled).toBe('retry')
     clock.advance(1_500) // crosses the next whole second: only the elapsed moved
-    expect(tracker.render().line).not.toBe(first)
+    expect(tracker.render().line).not.toBe(first.line)
+  })
+
+  it('clears retry stall on tool-start and assistant-settled', () => {
+    const clock = fixedClock()
+    const tracker = new ActivityTracker(CONFIG, clock.now)
+    tracker.onEvent({ kind: 'turn-start', at: clock.now() })
+    tracker.onEvent({ kind: 'waiting-reason', at: clock.now(), reason: 'retry' })
+    expect(tracker.render().stalled).toBe('retry')
+
+    // Retry resolved directly into a tool call.
+    tracker.onEvent({ kind: 'tool-start', at: clock.now(), callId: 'c1', name: 'bash', arguments: '{}' })
+    expect(tracker.render().stalled).toBeUndefined()
+    tracker.onEvent({ kind: 'tool-end', at: clock.now() + 100, callId: 'c1', failed: false })
+    clock.advance(3_000) // past settled tool linger
+    expect(RETRY_PHRASES).not.toContain(tracker.render().phrase)
+    expect(tracker.render().stalled).toBeUndefined()
+
+    // Durable replay (no live deltas): assistant-settled also clears retry.
+    tracker.onEvent({ kind: 'waiting-reason', at: clock.now(), reason: 'retry' })
+    expect(tracker.render().stalled).toBe('retry')
+    tracker.onEvent({ kind: 'assistant-settled', at: clock.now(), text: 'done' })
+    expect(tracker.render().stalled).toBeUndefined()
+    expect(RETRY_PHRASES).not.toContain(tracker.render().phrase)
+  })
+
+  it('clears compaction stall on prune-only and failed compaction/end, and detects overflow', () => {
+    const clock = fixedClock()
+    const tracker = new ActivityTracker(CONFIG, clock.now)
+    const sessionEv = (type: string, data: Record<string, unknown> = {}): SessionEvent =>
+      ({ type, seq: 0, time: clock.now(), data }) as unknown as SessionEvent
+
+    tracker.onEvent({ kind: 'turn-start', at: clock.now() })
+    tracker.onSessionEvent(sessionEv('compaction/start', { compactionId: 'c1', turn: 1 }))
+    expect(tracker.render().stalled).toBe('compaction')
+    // Prune-only compaction ends with compaction/end (no compact-checkpoint user/message).
+    tracker.onSessionEvent(sessionEv('compaction/end', { compactionId: 'c1', turn: 1 }))
+    expect(tracker.render().stalled).toBeUndefined()
+    expect(COMPACT_PHRASES).toContain(tracker.render().phrase)
+
+    // Failed/cancelled compaction clears stall without showing success quip.
+    clock.advance(7_000)
+    tracker.onSessionEvent(sessionEv('compaction/start', { compactionId: 'c2', turn: 1 }))
+    expect(tracker.render().stalled).toBe('compaction')
+    tracker.onSessionEvent(sessionEv('compaction/end', { compactionId: 'c2', turn: 1, error: 'cancelled' }))
+    expect(tracker.render().stalled).toBeUndefined()
+    expect(COMPACTION_START_PHRASES).not.toContain(tracker.render().phrase)
+    expect(COMPACT_PHRASES).not.toContain(tracker.render().phrase)
+
+    // Context-overflow trigger shows overflow quip.
+    tracker.onSessionEvent(sessionEv('compaction/start', { compactionId: 'c3', turn: 1, trigger: 'context-overflow' }))
+    tracker.onSessionEvent(sessionEv('compaction/end', { compactionId: 'c3', turn: 1 }))
+    expect(OVERFLOW_PHRASES).toContain(tracker.render().phrase)
+  })
+
+  it('tracks concurrent approvals by request id and count without clearing prematurely', () => {
+    const clock = fixedClock()
+    const tracker = new ActivityTracker(CONFIG, clock.now)
+    const sessionEv = (type: string, data: Record<string, unknown> = {}): SessionEvent =>
+      ({ type, seq: 0, time: clock.now(), data }) as unknown as SessionEvent
+
+    tracker.onEvent({ kind: 'turn-start', at: clock.now() })
+    tracker.onSessionEvent(sessionEv('approval/asked', { id: 'req-1', toolName: 'bash' }))
+    tracker.onSessionEvent(sessionEv('approval/asked', { id: 'req-2', toolName: 'edit' }))
+    expect(tracker.render().stalled).toBe('approval')
+
+    // Deciding the first approval leaves the second one still stalled.
+    tracker.onSessionEvent(sessionEv('approval/decided', { id: 'req-1', outcome: 'allowed-once' }))
+    expect(tracker.render().stalled).toBe('approval')
+    expect(APPROVAL_PHRASES).toContain(tracker.render().phrase)
+
+    // Survives snapshot round-trip while one approval remains pending.
+    const restored = ActivityTracker.restore(CONFIG, clock.now, undefined, tracker.snapshot())
+    expect(restored.render().stalled).toBe('approval')
+
+    // Deciding the second approval finally clears the stall.
+    tracker.onSessionEvent(sessionEv('approval/decided', { id: 'req-2', outcome: 'allowed-once' }))
+    expect(tracker.render().stalled).toBeUndefined()
+
+    // Anonymous concurrent asks also require matching decisions.
+    tracker.onSessionEvent(sessionEv('approval/asked', {}))
+    tracker.onSessionEvent(sessionEv('approval/asked', {}))
+    tracker.onSessionEvent(sessionEv('approval/decided', {}))
+    expect(tracker.render().stalled).toBe('approval')
+    tracker.onSessionEvent(sessionEv('approval/decided', {}))
+    expect(tracker.render().stalled).toBeUndefined()
   })
 })
 

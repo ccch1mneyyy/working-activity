@@ -20,7 +20,7 @@
  * The dictionary is a flat key → per-language string map; `t(key, params)`
  * substitutes `{{name}}` placeholders. Missing keys render the key itself so
  * a typo is visible instead of silently blank.
- * @module @deepseek-ai/dsh-working-activity/lang
+ * @module dsh-working-activity/lang
  */
 
 import { readFileSync, statSync } from 'node:fs'
@@ -124,7 +124,9 @@ const LANG_FILE_PROBE_TTL_MS = 1000
  * holds no valid `{ lang }` value.
  */
 export function readLangFile(nowMs: number = Date.now()): Lang | undefined {
-  if (lastProbeAt !== 0 && nowMs - lastProbeAt < LANG_FILE_PROBE_TTL_MS) return cachedLang
+  if (lastProbeAt !== 0 && nowMs >= lastProbeAt && nowMs - lastProbeAt < LANG_FILE_PROBE_TTL_MS) {
+    return cachedLang
+  }
   lastProbeAt = nowMs
   let mtimeMs: number
   try {
@@ -168,9 +170,8 @@ let lastProbeAt = 0
 
 /**
  * Guess the language from the OS locale (`LC_ALL`, `LC_MESSAGES`, `LANG`),
- * defaulting to `zh`. POSIX/C means "no locale selected" and conventionally
- * maps to English (what CI runners report). An absent locale variable
- * (typical on Windows) defaults to `zh`.
+ * falling back to `Intl.DateTimeFormat().resolvedOptions().locale` (Windows)
+ * and finally `zh`. POSIX/C means "no locale selected" and maps to English.
  */
 export function detectLocaleLang(): Lang {
   const raw =
@@ -178,9 +179,18 @@ export function detectLocaleLang(): Lang {
     process.env.LC_MESSAGES ||
     process.env.LANG ||
     ''
-  const locale = raw.split('.')[0]?.toLowerCase() ?? ''
-  if (locale.startsWith('zh')) return 'zh'
-  if (locale.startsWith('en')) return 'en'
-  if (locale === 'c' || locale === 'posix') return 'en'
+  if (raw.length > 0) {
+    const locale = raw.split('.')[0]?.toLowerCase() ?? ''
+    if (locale.startsWith('zh')) return 'zh'
+    if (locale.startsWith('en')) return 'en'
+    if (locale === 'c' || locale === 'posix') return 'en'
+  }
+  try {
+    const intlLocale = Intl.DateTimeFormat().resolvedOptions().locale?.toLowerCase() ?? ''
+    if (intlLocale.startsWith('zh')) return 'zh'
+    if (intlLocale.startsWith('en')) return 'en'
+  } catch {
+    // Host without Intl locale support — fall back to zh.
+  }
   return 'zh'
 }

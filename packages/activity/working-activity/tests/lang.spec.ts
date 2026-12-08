@@ -32,7 +32,7 @@ vi.mock('node:fs', () => ({
   },
 }))
 
-const { invalidateLangCache, readLangFile } = await import('../src/lang.ts')
+const { detectLocaleLang, invalidateLangCache, readLangFile } = await import('../src/lang.ts')
 
 beforeEach(() => {
   fs.present = true
@@ -99,5 +99,46 @@ describe('readLangFile probe cache', () => {
     invalidateLangCache()
     expect(readLangFile(1_000_001)).toBe('en')
     expect(fs.statCalls).toBe(2)
+  })
+
+  it('re-probes instead of pinning stale cache when wall clock jumps backward', () => {
+    expect(readLangFile(1_000_000)).toBe('en')
+    expect(fs.statCalls).toBe(1)
+    fs.text = '{"lang":"zh"}'
+    fs.mtimeMs = 444
+    // Clock jumped backward by 5 seconds.
+    expect(readLangFile(995_000)).toBe('zh')
+    expect(fs.statCalls).toBe(2)
+  })
+})
+
+describe('detectLocaleLang', () => {
+  it('falls back to Intl locale when Unix locale env vars are unset', () => {
+    const saved = {
+      LC_ALL: process.env.LC_ALL,
+      LC_MESSAGES: process.env.LC_MESSAGES,
+      LANG: process.env.LANG,
+    }
+    delete process.env.LC_ALL
+    delete process.env.LC_MESSAGES
+    delete process.env.LANG
+    const orig = Intl.DateTimeFormat
+    try {
+      vi.spyOn(Intl, 'DateTimeFormat').mockImplementation((() => ({
+        resolvedOptions: () => ({ locale: 'en-US' }),
+      })) as unknown as typeof Intl.DateTimeFormat)
+      expect(detectLocaleLang()).toBe('en')
+
+      vi.spyOn(Intl, 'DateTimeFormat').mockImplementation((() => ({
+        resolvedOptions: () => ({ locale: 'zh-CN' }),
+      })) as unknown as typeof Intl.DateTimeFormat)
+      expect(detectLocaleLang()).toBe('zh')
+    } finally {
+      vi.restoreAllMocks()
+      void orig
+      if (saved.LC_ALL !== undefined) process.env.LC_ALL = saved.LC_ALL
+      if (saved.LC_MESSAGES !== undefined) process.env.LC_MESSAGES = saved.LC_MESSAGES
+      if (saved.LANG !== undefined) process.env.LANG = saved.LANG
+    }
   })
 })

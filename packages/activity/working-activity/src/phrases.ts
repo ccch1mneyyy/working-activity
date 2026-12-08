@@ -4,7 +4,7 @@
  * pools are the original copy; the en pools mirror the same tone — deadpan,
  * meme-y, occasionally unhinged. Everything here is pure data + pure pickers;
  * the active language is resolved per pick via `langNow()`.
- * @module @deepseek-ai/dsh-working-activity/phrases
+ * @module dsh-working-activity/phrases
  */
 
 import { langNow } from './lang.js'
@@ -120,7 +120,7 @@ export const ACTION_MAP: readonly {
   { test: /^(read|read_file|cat)$/i, actions: ['翻翻文档', '让我康康', '读一下', '看一眼', '翻阅中', '读读看', '翻翻', '看看', '瞄一眼', '康康', '翻一页', '翻翻看'] },
   { test: /^(write|write_file|create_file)$/i, actions: ['写写写', '下笔中', '码字呢', '写一段', '记录一下', '改改再写', '写一下', '记下来', '落笔', '开写', '存个文件'] },
   { test: /^(edit|edit_file|str_replace|apply_patch|search_replace)$/i, actions: ['改改', '修修补补', '润色一下', '编辑中', '调整调整', '改一改', '修一下', '改两行', '调一下', '补一刀', '动动手指'] },
-  { test: /^(bash|shell|run|exec|powershell|cmd)$/i, actions: ['跑个命令', 'bash一下', '敲敲指令', '命令行走起', '执行一下', '敲回车', '跑一下', '敲个命令', '跑命令', '使唤终端', '跑个腿'] },
+  { test: /^(bash|shell|run|exec|powershell|pwsh|cmd)$/i, actions: ['跑个命令', 'bash一下', '敲敲指令', '命令行走起', '执行一下', '敲回车', '跑一下', '敲个命令', '跑命令', '使唤终端', '跑个腿'] },
   { test: /^(grep|rg|search|search_in_files|ffgrep)$/i, actions: ['搜搜东西', 'grep 一下', '找找匹配', '关键词走你', '过滤中', '搜搜看', '搜搜', '找找', '搜一下', '扫一眼', '挖一挖'] },
   { test: /^(find|glob|fffind)$/i, actions: ['找找文件', '找一下', '寻宝中', '找啊找', '文件在哪', '查找中', '摸一下', '搜搜目录'] },
   { test: /^(ls|list_dir|list)$/i, actions: ['列个清单', '看看目录', 'ls 看一眼', '瞄一下文件', '目录走起', '列出来', '列一下', '瞟一眼', '翻翻'] },
@@ -215,17 +215,17 @@ export const EN_ACTION_MAP: readonly {
   { test: /^(read|read_file|cat)$/i, actions: ['Reading', 'Peeking at', 'Snooping through', 'Skimming', 'Checking out', 'Eyes on', 'Giving it a read'] },
   { test: /^(write|write_file|create_file)$/i, actions: ['Writing', 'Typing it out', 'Crafting', 'Saving progress', 'Pen to paper (virtually)', 'Putting words down'] },
   { test: /^(edit|edit_file|str_replace|apply_patch|search_replace)$/i, actions: ['Editing', 'Patching', 'Tweaking', 'Polishing', 'Fixing a typo (probably)', 'Adjusting', 'Giving it a touch-up'] },
-  { test: /^(bash|shell|run|exec|powershell|cmd)$/i, actions: ['Running', 'Executing', 'Shelling out', 'Firing a command', 'Terminal time', 'Doing terminal things', 'Making the computer do stuff'] },
-  { test: /^(grep|rg|search|search_in_files)$/i, actions: ['Searching', 'Grepping', 'Hunting for matches', 'Looking for a needle', 'Sifting through', 'Diving into the haystack'] },
-  { test: /^(find|glob)$/i, actions: ['Finding files', 'Looking for files', 'File hunt', 'Hunting down a path'] },
+  { test: /^(bash|shell|run|exec|powershell|pwsh|cmd)$/i, actions: ['Running', 'Executing', 'Shelling out', 'Firing a command', 'Terminal time', 'Doing terminal things', 'Making the computer do stuff'] },
+  { test: /^(grep|rg|search|search_in_files|ffgrep)$/i, actions: ['Searching', 'Grepping', 'Hunting for matches', 'Looking for a needle', 'Sifting through', 'Diving into the haystack'] },
+  { test: /^(find|glob|fffind)$/i, actions: ['Finding files', 'Looking for files', 'File hunt', 'Hunting down a path'] },
   { test: /^(ls|list_dir|list)$/i, actions: ['Listing', 'Peeking at the dir', "What's in here?", 'Taking inventory'] },
-  { test: /^(web_search|search_web|brave|tavily|exa)$/i, actions: ['Searching the web', 'Googling', 'Researching', 'Web diving (the safe kind)', 'Looking it up'] },
-  { test: /^(web_fetch|fetch|fetch_content)$/i, actions: ['Fetching a page', 'Grabbing content', 'Pulling the page', 'Downloading knowledge'] },
+  { test: /^(web_search|search_web|brave|tavily|exa|search-layer)$/i, actions: ['Searching the web', 'Googling', 'Researching', 'Web diving (the safe kind)', 'Looking it up'] },
+  { test: /^(web_fetch|fetch|fetch_content|get_search_content|batch_web_fetch)$/i, actions: ['Fetching a page', 'Grabbing content', 'Pulling the page', 'Downloading knowledge'] },
   { test: /^(mcp)/i, actions: ['Calling MCP', 'Hitting a service', 'MCP time', 'Talking to a server'] },
   { test: /^(recall)$/i, actions: ['Recalling', 'Digging through memory', 'Remembering things', 'Checking the archives'] },
   { test: /^(subagent|agent|task)$/i, actions: ['Delegating', 'Sending a subagent', 'Calling a helper', 'Outsourcing', 'Drafting a minion'] },
   { test: /^(todo|manage_todo_list)$/i, actions: ['Updating todos', 'Checking the list', 'Todo time', 'Adding a checkbox'] },
-  { test: /^(browser|chrome|playwright)/i, actions: ['Driving the browser', 'Clicking around', 'Browsing', 'Puppeteering a browser'] },
+  { test: /^(browser|chrome|playwright|agent_browser|chrome_devtools)/i, actions: ['Driving the browser', 'Clicking around', 'Browsing', 'Puppeteering a browser'] },
   { test: /^(git|gh|github)/i, actions: ['Git-ing', 'Committing', 'Version control dance', 'Git things', 'Saving the timeline'] },
   { test: /^(notebook|jupyter)/i, actions: ['Writing a notebook', 'Running a cell', 'Notebook time', 'Jotting it down'] },
   { test: /^(ctx_execute|ctx_execute_file|ctx_batch_execute)$/i, actions: ['Running context', 'Executing in context', 'Context ops', 'Running a snippet'] },
@@ -510,34 +510,35 @@ export function weekendPhrase(previous?: string, at?: PhraseSlot): string {
 }
 
 /** Pick a post-interruption phrase in the active language. */
-export function continuePhrase(): string {
-  return pickPhrase(langNow() === 'en' ? EN_CONTINUE_PHRASES : CONTINUE_PHRASES)
+export function continuePhrase(at?: PhraseSlot): string {
+  return draw(langNow() === 'en' ? EN_CONTINUE_PHRASES : CONTINUE_PHRASES, undefined, at)
 }
 
 /** Pick a post-compaction phrase in the active language. */
-export function compactPhrase(): string {
-  return pickPhrase(langNow() === 'en' ? EN_COMPACT_PHRASES : COMPACT_PHRASES)
+export function compactPhrase(at?: PhraseSlot): string {
+  return draw(langNow() === 'en' ? EN_COMPACT_PHRASES : COMPACT_PHRASES, undefined, at)
 }
 
 /** Pick an overflow phrase in the active language. */
-export function overflowPhrase(): string {
-  return pickPhrase(langNow() === 'en' ? EN_OVERFLOW_PHRASES : OVERFLOW_PHRASES)
+export function overflowPhrase(at?: PhraseSlot): string {
+  return draw(langNow() === 'en' ? EN_OVERFLOW_PHRASES : OVERFLOW_PHRASES, undefined, at)
 }
 
 /** Pick a compact-retry phrase in the active language. */
-export function compactRetryPhrase(): string {
-  return pickPhrase(langNow() === 'en' ? EN_COMPACT_RETRY_PHRASES : COMPACT_RETRY_PHRASES)
+export function compactRetryPhrase(at?: PhraseSlot): string {
+  return draw(langNow() === 'en' ? EN_COMPACT_RETRY_PHRASES : COMPACT_RETRY_PHRASES, undefined, at)
 }
 
 /**
  * Quip for a model id (substring match), or null when no pool matches.
  * @param modelId - Model id, e.g. `deepseek-chat` or `gpt-4o`.
+ * @param at - Optional deterministic slot.
  */
-export function modelQuip(modelId: string): string | null {
+export function modelQuip(modelId: string, at?: PhraseSlot): string | null {
   const lower = modelId.toLowerCase()
   const quips = langNow() === 'en' ? EN_MODEL_QUIPS : MODEL_QUIPS
   for (const [key, pool] of Object.entries(quips)) {
-    if (lower.includes(key)) return pickPhrase(pool)
+    if (lower.includes(key)) return draw(pool, undefined, at)
   }
   return null
 }
@@ -594,11 +595,6 @@ export function isNight(hour: number): boolean {
   return hour >= 0 && hour < 6
 }
 
-/** The zh or en base thinking pool by the active language. */
-function thinkingPools(): readonly { atMs: number; pool: readonly string[] }[] {
-  return langNow() === 'en' ? EN_THINKING_TIERS : THINKING_TIERS
-}
-
 /** The zh or en base waiting pool by the active language. */
 export function waitingPool(): readonly string[] {
   return langNow() === 'en' ? EN_WAITING_PHRASES : WAITING_PHRASES
@@ -613,20 +609,26 @@ export function waitingPool(): readonly string[] {
  * @param extra - User custom phrases appended to the base (non-tier) pool.
  */
 export function thinkingPhrase(elapsedMs: number, previous?: string, night = false, extra?: readonly string[], at?: PhraseSlot): string {
-  let pool: readonly string[] = langNow() === 'en' ? EN_THINKING_PHRASES : THINKING_PHRASES
-  for (const tier of thinkingPools()) {
+  const en = langNow() === 'en'
+  const basePool: readonly string[] = en ? EN_THINKING_PHRASES : THINKING_PHRASES
+  let pool: readonly string[] = basePool
+  const tiers = en ? EN_THINKING_TIERS : THINKING_TIERS
+  // Iterate descending (300s -> 60s -> 30s) so higher long-thinking tiers match first.
+  for (let i = tiers.length - 1; i >= 0; i -= 1) {
+    const tier = tiers[i]!
     if (elapsedMs >= tier.atMs) {
       pool = tier.pool
       break
     }
   }
+  const isBaseThinkingPool = pool === basePool
   // Custom phrases ride every candidate pool (base and tiers alike), so user
   // copy keeps showing up on long thinking too.
   if (extra !== undefined && extra.length > 0) {
     pool = [...pool, ...extra]
   }
-  if (night && pool === (langNow() === 'en' ? EN_THINKING_PHRASES : THINKING_PHRASES)) {
-    const nightPool = langNow() === 'en' ? EN_NIGHT_PHRASES : NIGHT_PHRASES
+  if (night && isBaseThinkingPool) {
+    const nightPool = en ? EN_NIGHT_PHRASES : NIGHT_PHRASES
     return draw([...pool, ...nightPool], previous, at)
   }
   return draw(pool, previous, at)
@@ -661,13 +663,13 @@ export function toolOpeningPhrase(at?: PhraseSlot): string {
 }
 
 /** Pick a tool-failure phrase in the active language. */
-export function failPhrase(): string {
-  return pickPhrase(langNow() === 'en' ? EN_FAIL_PHRASES : FAIL_PHRASES)
+export function failPhrase(at?: PhraseSlot): string {
+  return draw(langNow() === 'en' ? EN_FAIL_PHRASES : FAIL_PHRASES, undefined, at)
 }
 
 /** Pick a turn-completion phrase in the active language. */
-export function donePhrase(): string {
-  return pickPhrase(langNow() === 'en' ? EN_DONE_PHRASES : DONE_PHRASES)
+export function donePhrase(at?: PhraseSlot): string {
+  return draw(langNow() === 'en' ? EN_DONE_PHRASES : DONE_PHRASES, undefined, at)
 }
 
 /**
@@ -675,24 +677,30 @@ export function donePhrase(): string {
  * @param toolName - Registry tool name (unqualified).
  * @param custom - Exact-name custom action pools, matched case-insensitively
  *   (user-owned copy, used verbatim in any language).
+ * @param at - Optional deterministic slot.
  */
-export function actionFor(toolName: string, custom?: Readonly<Record<string, readonly string[]>>): string {
+export function actionFor(
+  toolName: string,
+  custom?: Readonly<Record<string, readonly string[]>>,
+  at?: PhraseSlot,
+): string {
   const normalized = toolName.trim().toLowerCase()
   const customPool = custom?.[normalized]
-  if (customPool !== undefined && customPool.length > 0) return pickPhrase(customPool)
-  const map = langNow() === 'en' ? EN_ACTION_MAP : ACTION_MAP
-  const fallback = langNow() === 'en' ? EN_FALLBACK_ACTIONS : FALLBACK_ACTIONS
+  if (customPool !== undefined && customPool.length > 0) return draw(customPool, undefined, at)
+  const en = langNow() === 'en'
+  const map = en ? EN_ACTION_MAP : ACTION_MAP
+  const fallback = en ? EN_FALLBACK_ACTIONS : FALLBACK_ACTIONS
   for (const { test, actions } of map) {
-    if (test.test(normalized)) return pickPhrase(actions)
+    if (test.test(normalized)) return draw(actions, undefined, at)
   }
-  return pickPhrase(fallback)
+  return draw(fallback, undefined, at)
 }
 
 /** Whether a tool is a git operation (name match, or a shell command containing `git `). */
 export function isGitTool(toolName: string, args?: Readonly<Record<string, unknown>>): boolean {
   if (GIT_TOOL_RE.test(toolName.trim())) return true
-  if (/^(?:bash|shell|cmd|powershell|pwsh)$/i.test(toolName.trim())) {
-    const command = args?.command ?? args?.cmdline
+  if (/^(?:bash|shell|run|exec|cmd|powershell|pwsh)$/i.test(toolName.trim())) {
+    const command = args?.command ?? args?.cmd ?? args?.cmdline
     return typeof command === 'string' && /\bgit\s+/.test(command)
   }
   return false

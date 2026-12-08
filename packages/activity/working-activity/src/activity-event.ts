@@ -13,7 +13,7 @@
  * Producers live in `src/compat/*` (durable session events) and
  * `src/compat/assistant-stream.ts` (live attempt frames). The tracker must
  * never import a DSH type.
- * @module @deepseek-ai/dsh-working-activity/activity-event
+ * @module dsh-working-activity/activity-event
  */
 
 /** Token counters reported by one settled assistant message. */
@@ -68,7 +68,7 @@ export interface ActivitySubagent {
 export interface ActivityTeamMember {
   readonly id: string
   readonly name: string
-  readonly phase: 'provisioning' | 'active' | 'failed'
+  readonly phase: 'provisioning' | 'active' | 'failed' | 'stopped' | 'shutdown' | 'removed' | 'completed'
 }
 
 /** One durable Agent Team task. */
@@ -134,22 +134,29 @@ export type ActivityEvent =
   /** The model route changed to `model`. */
   | { readonly kind: 'route-change'; readonly at: number; readonly model: string }
   /** Context compaction finished, or overflowed while trying. */
-  | { readonly kind: 'compaction'; readonly at: number; readonly overflow?: boolean }
+  | { readonly kind: 'compaction'; readonly at: number; readonly overflow?: boolean; readonly fromEnd?: boolean }
   /**
    * The turn is stalled for `reason`. Stays until the stall resolves: a delta
    * (the model is producing again), an approval decision, the compaction
    * settling, or the turn closing.
    */
-  | { readonly kind: 'waiting-reason'; readonly at: number; readonly reason: WaitingReason }
-  /** A stall resolved (e.g. `approval/decided`): back to the normal pools. */
-  | { readonly kind: 'waiting-cleared'; readonly at: number }
+  | {
+    readonly kind: 'waiting-reason'
+    readonly at: number
+    readonly reason: WaitingReason
+    readonly requestId?: string
+    readonly overflow?: boolean
+  }
+  /** A stall resolved (e.g. `approval/decided` or `compaction/end`): back to the normal pools. */
+  | { readonly kind: 'waiting-cleared'; readonly at: number; readonly reason?: WaitingReason; readonly requestId?: string }
   /** The agent entered another lifecycle status. */
   | { readonly kind: 'agent-status'; readonly at: number; readonly status: 'idle' | 'running' }
   /**
-   * The turn closed. `interrupted` is already derived by the producer from the
-   * host's reason vocabulary, so the tracker never learns those spellings.
+   * The turn closed. `interrupted` and `failed` are already derived by the
+   * producer from the host's reason vocabulary, so the tracker never learns
+   * those spellings.
    */
-  | { readonly kind: 'turn-end'; readonly at: number; readonly interrupted?: boolean }
+  | { readonly kind: 'turn-end'; readonly at: number; readonly interrupted?: boolean; readonly failed?: boolean }
   /** The route advertised its request-context capacity for the next request. */
   | { readonly kind: 'context-window'; readonly at: number; readonly window: number }
   /** The agent's whole todo list was replaced. */
@@ -160,6 +167,8 @@ export type ActivityEvent =
   | { readonly kind: 'job-end'; readonly at: number; readonly jobId: string }
   /** A direct child subagent was announced or updated. */
   | { readonly kind: 'subagent-catalog'; readonly at: number; readonly subagent: ActivitySubagent }
+  /** A direct child subagent settled or stopped. */
+  | { readonly kind: 'subagent-end'; readonly at: number; readonly subagentId: string }
   /** One durable Agent Team member changed. */
   | { readonly kind: 'team-member'; readonly at: number; readonly member: ActivityTeamMember }
   /** One durable Agent Team task changed. */

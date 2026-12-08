@@ -176,11 +176,19 @@ describe('activity/status payload contract', () => {
     expect(mounted.failures).toEqual([])
   })
 
-  it('accepts every published phase and a zero metric', async () => {
+  it('accepts every published phase, a zero metric, and an empty idle line', async () => {
     const mounted = await mount()
     for (const phase of PHASES) mounted.append(statusEvent({ ...VALID, phase }))
+    mounted.append(statusEvent({ ...VALID, phase: 'idle', line: '' }))
+    mounted.append(pluginRecordEvent({ ...VALID, phase: 'idle', line: '' }))
     mounted.append(statusEvent({ ...VALID, toolCount: 0, turnElapsedMs: 0, phaseStartedAt: 0 }))
     expect(mounted.failures).toEqual([])
+  })
+
+  it('still rejects a non-string line on an idle snapshot', async () => {
+    const mounted = await mount()
+    mounted.append(statusEvent({ ...VALID, phase: 'idle', line: null }))
+    expect(mounted.failures).toEqual(['activity/status line must be a non-empty string'])
   })
 
   it('accepts absent or explicitly undefined optional strings', async () => {

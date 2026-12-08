@@ -9,8 +9,8 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
-import * as dshSession from '@deepseek-ai/dsh-session'
 import type { InvariantFailure, InvariantInstaller } from '@deepseek-ai/dsh-invariants'
+import { resolvePluginRecordHelpers } from './compat/session-store.js'
 
 /** Cordis companion plugin name. */
 export const name = 'working-activity-invariant'
@@ -21,10 +21,8 @@ const PACKAGE_NAME = 'dsh-working-activity'
 const PLUGIN_RECORD_TYPE = 'plugin:working-activity/status'
 const PHASES = new Set(['idle', 'waiting', 'thinking', 'tool', 'done'])
 
-/** Record reader on the current host line; absent on older corridors. */
-const pluginRecordOf = (dshSession as {
-  pluginRecordOf?: (event: SessionEvent) => { type: string; data: unknown } | undefined
-}).pluginRecordOf
+/** Record reader on the current host line (`dsh-session` or `dsh-session-store`); absent on older corridors. */
+const { pluginRecordOf } = resolvePluginRecordHelpers()
 
 /** Validate one published activity snapshot before it reaches the durable log. */
 function validateStatus(data: unknown, fail: InvariantFailure): void {
@@ -36,7 +34,7 @@ function validateStatus(data: unknown, fail: InvariantFailure): void {
   if (typeof record.phase !== 'string' || !PHASES.has(record.phase)) {
     fail(`activity/status carries unknown phase ${JSON.stringify(record.phase)}`)
   }
-  if (typeof record.line !== 'string' || record.line.length === 0) {
+  if (typeof record.line !== 'string' || (record.phase !== 'idle' && record.line.length === 0)) {
     fail('activity/status line must be a non-empty string')
   }
   for (const key of ['toolCount', 'turnElapsedMs', 'phaseStartedAt']) {

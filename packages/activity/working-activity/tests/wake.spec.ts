@@ -51,6 +51,15 @@ describe('nextWakeAt: states that never wake on their own', () => {
     expect(clock.tracker.nextWakeAt()).toBe(1_002_000 + 3000)
     expect(clock.tracker.nextWakeAt(1_005_001)).toBeUndefined()
   })
+
+  it('returns nothing for done in minimal mode (phrases: false) even after tools', () => {
+    const clock = trackerAt(PLAIN, 1_000_000)
+    clock.tracker.onEvent({ kind: 'turn-start', at: 1_000_000 })
+    clock.tracker.onEvent({ kind: 'tool-start', at: 1_000_100, callId: 'c1', name: 'bash', arguments: '{}' })
+    clock.tracker.onEvent({ kind: 'tool-end', at: 1_000_500, callId: 'c1', failed: false })
+    clock.tracker.onEvent({ kind: 'turn-end', at: 1_000_600 })
+    expect(clock.tracker.nextWakeAt(1_000_600)).toBeUndefined()
+  })
 })
 
 describe('nextWakeAt: live phases wake on the displayed second', () => {
@@ -75,6 +84,18 @@ describe('nextWakeAt: live phases wake on the displayed second', () => {
     const clock = trackerAt(PLAIN, 1_000_000)
     clock.tracker.onEvent({ kind: 'turn-start', at: 1_000_000 })
     expect(clock.tracker.nextWakeAt(1_000_000)).toBe(1_001_000)
+  })
+
+  it('anchors waiting/thinking wakes to taskStartedAt across interjections', () => {
+    const clock = trackerAt(PLAIN, 1_000_000)
+    clock.tracker.onEvent({ kind: 'turn-start', at: 1_000_000 })
+    clock.tracker.onEvent({ kind: 'queue-change', at: 1_000_500, target: 'next-turn', delta: 1 })
+    clock.tracker.onEvent({ kind: 'turn-end', at: 1_001_000 })
+    // Turn 2 starts offset by 400ms from the task's whole-second grid.
+    clock.tracker.onEvent({ kind: 'turn-start', at: 1_002_400 })
+    clock.tracker.onEvent({ kind: 'queue-change', at: 1_002_400, target: 'next-turn', delta: -1 })
+    // Displayed elapsed counts from taskStartedAt (1_000_000), so next second is 1_003_000, not 1_003_400.
+    expect(clock.tracker.nextWakeAt(1_002_600)).toBe(1_003_000)
   })
 })
 
@@ -104,6 +125,23 @@ describe('nextWakeAt: windows that close before the next second', () => {
     // Quips live 6 s; asking 5.9 s later must return the quip expiry, not the
     // second boundary that follows it.
     expect(clock.tracker.nextWakeAt(1_005_900)).toBe(1_006_000)
+  })
+
+  it('wakes when the first-tool opening window closes', () => {
+    const clock = trackerAt(LIVE, 1_000_000)
+    clock.tracker.onEvent({ kind: 'turn-start', at: 1_000_000 })
+    clock.tracker.onEvent({ kind: 'tool-start', at: 1_000_700, callId: 'c1', name: 'bash', arguments: '{}' })
+    // Opening phrase expires at 1_000_700 + 2500 = 1_003_200, before the next tool second (1_003_700).
+    expect(clock.tracker.nextWakeAt(1_002_800)).toBe(1_003_200)
+  })
+
+  it('wakes when a settled tool linger window closes', () => {
+    const clock = trackerAt(PLAIN, 1_000_000)
+    clock.tracker.onEvent({ kind: 'turn-start', at: 1_000_000 })
+    clock.tracker.onEvent({ kind: 'tool-start', at: 1_000_100, callId: 'c1', name: 'bash', arguments: '{}' })
+    clock.tracker.onEvent({ kind: 'tool-end', at: 1_000_300, callId: 'c1', failed: false })
+    // Settled tool lingers until 1_000_300 + 2500 = 1_002_800, before next whole second 1_003_000.
+    expect(clock.tracker.nextWakeAt(1_002_100)).toBe(1_002_800)
   })
 })
 
