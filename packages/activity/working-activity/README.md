@@ -14,9 +14,11 @@ The same line is rendered on every surface that composes the plugin: the termina
 | | |
 |---|---|
 | Package | `dsh-working-activity` |
-| Host | DSH `0.1.0-rc.6` through `0.2.1-rc.2` (see [Compatibility](#compatibility)) |
+| Host | DSH `0.1.0-rc.6` through `0.2.2-rc.5` (plus `0.2.3-alpha` forward compatibility; see [Compatibility](#compatibility)) |
 | Surfaces | TUI · Web UI · desktop GUI |
 | Wire transport | Session projection `workingActivity`; optional ignorable `plugin:working-activity/status` records |
+| Subpath exports | `.`, `./client`, `./config`, `./events`, `./frames`, `./invariant`, `./lang`, `./projection`, `./status` |
+| Peer policy | All 12 framework `peerDependencies` marked `optional: true` in `peerDependenciesMeta` |
 | Runtime | Node `^22.19 \|\| >=24` |
 | License | BSD-3-Clause |
 
@@ -42,11 +44,11 @@ The same line is rendered on every surface that composes the plugin: the termina
 ## Features
 
 - **Phase-aware status line.** The line moves through `waiting` → `thinking` → `tool` → `done`. Each phase has its own copy, its own rotation cadence, and its own elapsed formatting; settled phases carry a fixed summary rather than a counter.
-- **Real tool activity.** A running tool is rendered as *verb + argument detail + elapsed* (`跑个命令 npm test · 12s`). Results are paired with calls by exact call id; failed tools get the failure copy and a `✗` marker.
+- **Real tool activity.** A running tool is rendered as *verb + argument detail + elapsed* (`跑个命令 npm test · 12s`). Results are paired with calls by exact call id; settled failed tools render the failure copy and a `✗` marker (including in `minimal` mode).
 - **Turn summary.** On `turn/end` the line becomes `搞定 ✓ · 4 工具 · 总1m23s · 想12s 干11s` — tools completed, thinking time, and working time — and pins the last tool fragment briefly.
 - **Task-level elapsed.** The `总` counter is the whole task, not the current message turn. A task spans consecutive turns while a next-turn message is queued during a running turn — exactly what a user interjection produces; a turn that ends with an empty queue closes the task, so the next turn starts a new one. The done summary aggregates tools, thinking/working time and tokens across that task. This boundary uses the durable `agent/inbox/spliced` events (`0.1.7+`); older lines without that signal keep a per-turn counter.
-- **Compact HUD.** A short suffix folds the session's operational facts into the line: context pressure (`ctx 62%`, `⚠` at the warning threshold, `⛔` at danger), todo progress (`2/5 待办`), running background jobs, direct subagents or Agent Team members, durable goal rounds, plan mode, and queued input. Every signal is feature-flagged; a host that does not publish one simply renders nothing.
-- **Live self-narration.** With `narrate` on (the default), the plugin adds one short system-prompt contract asking the model to write a `⏵ …` line at the start of each step. The line is surfaced live in the status line while the durable message keeps it in the transcript.
+- **Compact HUD.** A short suffix folds the session's operational facts into the line: context pressure (`ctx 62%`, `⚠` at the warning threshold, `⛔` at danger), todo progress (`2/5 待办`), running background jobs, direct subagents or Agent Team members and active `teamTasks` (including graduated `0.2.2+` continuable teammates), durable goal rounds, plan mode, and queued input. Every signal is feature-flagged; a host that does not publish one simply renders nothing.
+- **Live self-narration.** With `narrate` on (the default), the plugin adds one short system-prompt contract asking the model to write a `⏵ …` line at the start of each step. The line is surfaced live in the status line while the durable message keeps it in the transcript. Setting `narrate: false` both omits the prompt section and suppresses `⏵` extraction from model output.
 - **Bilingual, feature-flagged copy.** Chinese and English pools, day/night variants, long-thinking tiers, weekend and holiday copy, rare eggs, tool combos, model-switch quips, and failure copy are each switchable. `phrases: false` or `mode: minimal` renders plain functional labels.
 - **Non-invasive by construction.** The plugin registers no tools, appends no surface events, and never enters derived model history. Its only prompt contribution is the optional narration contract.
 - **Optional invariant companion.** `./invariant` validates this package's own activity snapshots — both the legacy `activity/status` event and the current `plugin:working-activity/status` record — checking the phase vocabulary, non-empty line, and finite non-negative metrics for loaded sessions and every append thereafter.
@@ -59,7 +61,7 @@ The node half keeps one `ActivityTracker` per session. It is fed from four input
 1. **Durable session events** — `turn/start`, `step/start`, `assistant/message`, `tool/call`, `tool/result`, `turn/end`, `assistant/attempt`, `model/selection`, compaction and approval/retry signals.
 2. **Live assistant-stream frames** — `agent/assistant-stream` (`start` / `chunk` / `end`), which carry streamed deltas, the first-token instant, and the `⏵` narration on the current host line.
 3. **Agent status** — `agent/status` (`idle` / `running`).
-4. **HUD feature events** — `request/context` (route context window), `todo/write`, `job/registered` / `job/settled`, `subagent/catalog`, `team/member` / `team/task`, `goal/change`, `plan/mode`, and `agent/inbox/spliced`. Missing features on older host lines are capability absence, not corruption: the badge is omitted.
+4. **HUD feature events** — `request/context` (route context window), `todo/write`, `job/registered` / `job/settled`, `subagent/catalog`, `team/member` / `team/task` / `team/mode`, `goal/change`, `plan/mode`, and `agent/inbox/spliced`. Missing features on older host lines are capability absence, not corruption: the badge is omitted.
 
 The tracker renders a plain-text line and exposes the same value in two directions:
 
@@ -82,7 +84,7 @@ The tracker renders a plain-text line and exposes the same value in two directio
 
 ## Installation
 
-The package is a **self-mounting bundle**. It declares `dsh.bundle.patch` (`cordis.patch.yml`), and the official CLI both installs it and appends it to the profile's bundle layer stack. At boot, the bundle patch inserts the `working-activity` row into the composition tree; no manual mount is required.
+The package is a **self-mounting bundle** whose framework peers (`@deepseek-ai/*`, `react`) are all marked `"optional": true` in `peerDependenciesMeta`, preventing `pnpm` from materializing duplicate host packages and keeping absent optional host services (such as frozen `@deepseek-ai/dsh-invariants` on `0.2.1+`) non-blocking. It declares `dsh.bundle.patch` (`cordis.patch.yml`), and the official CLI both installs it and appends it to the profile's bundle layer stack. At boot, the bundle patch inserts the `working-activity` row into the composition tree; no manual mount is required.
 
 ```sh
 dsh plugin --profile <profile> add dsh-working-activity
@@ -105,7 +107,7 @@ dsh --profile <profile> --dump-config
 
 ### TUI
 
-TUI support ships with `dsh-tui`. `dsh-tui` depends on this package, and its profile mounts it through `@deepseek-harness-tui/dsh-tui/working-activity` (a re-export that pins `publish: false`); the working line is rendered from the `workingActivity` projection. `dsh-tui` also reuses the package's `./frames` presets and `./config` parser for its frame picker and `~/.dsh-tui/working-activity.json` settings.
+TUI support ships with `dsh-tui` (e.g. `0.20.2`, validated against DSH `0.2.2-rc.5`). `dsh-tui` depends on this package, and its profile mounts it through `@deepseek-harness-tui/dsh-tui/working-activity` (a re-export that pins `publish: false`); the working line is rendered from the `workingActivity` projection. `dsh-tui` and other hosts can also import the package's `./frames` presets, `./config` parser, `./lang` helpers (`langNow`, `setLangOverride`, `invalidateLangCache`), and `./projection` definitions directly.
 
 Install `dsh-tui` into the profile; this plugin arrives as its dependency and must not be added a second time to the same profile:
 
@@ -172,18 +174,18 @@ All keys are optional; the schema defaults below apply. Override them on the `wo
 |---|---|---|---|
 | `phrases` | `boolean` | `true` | Playful copy pool. `false` renders plain functional labels. `mode: minimal` turns it off unless set explicitly. |
 | `publish` | `boolean` | `false` | Append a log-only working-activity record for consumers that replay the session log. On DSH `0.2.x` the record is ignorable (`plugin:working-activity/status`) and does not affect resume; older corridors fall back to the legacy `activity/status` event. The first-party surfaces read the projection and do not need it. See [Session-record contract](#session-record-contract). |
-| `tickMs` | `number` | `500` | Status render tick, in ms (100–5000, step 50). Live phases wake on their own schedule, capped by this value. |
+| `tickMs` | `number` | `500` | Status render tick, in ms (`100–5000`, step `50`, or `0` for event-only mode with periodic timers disabled). Live phases wake on their own schedule, capped by this value when non-zero. |
 | `publishIntervalMs` | `number` | `2000` | Minimum interval between published events while the line is stable (500–30000, step 500). |
 | `detailLimit` | `number` | `40` | Maximum displayed detail length for paths, commands, and patterns (8–120). |
 | `customActions` | `object` | `{}` | Tool-name → action-copy pools, matched case-insensitively. Example: `{"my_deploy": ["部署一下", "上线中"]}`. |
-| `narrate` | `boolean` | `true` | Inject the `⏵` self-narration contract into the system prompt and surface the extracted line. Set `false` for a purely event-derived line. |
-| `lang` | `'auto' \| 'zh' \| 'en'` | `'auto'` | Copy language. `auto` resolves `DSH_TUI_LANG` → `~/.dsh-tui/lang.json` → OS locale → `zh`. |
+| `narrate` | `boolean` | `true` | Inject the `⏵` self-narration contract into the system prompt and surface the extracted line. Set `false` to omit the prompt section and suppress `⏵` extraction for a purely event-derived line. |
+| `lang` | `'auto' \| 'zh' \| 'en'` | `'auto'` | Copy language. `auto` resolves explicit `./lang` override → `DSH_TUI_LANG` → `~/.dsh-tui/lang.json` → OS locale → default fallback. |
 | `frames` | `string` | `'moon8'` | Frame preset name. Informational for UI consumers; `dsh-tui` resolves the persisted frame choice itself. |
-| `mode` | `'lively' \| 'minimal'` | `'lively'` | `minimal` keeps functional information only (plain labels, no playful pools); the context HUD remains. |
+| `mode` | `'lively' \| 'minimal'` | `'lively'` | `minimal` keeps functional information only (plain labels, `✗` on failed tools, no playful pools); the context HUD remains. |
 | `features` | `object` | `{}` | Per-feature switches; explicit values override `mode` defaults. |
-| `customPhrases` | `string[]` | `[]` | Extra thinking phrases appended to the base pool. |
+| `customPhrases` | `string[]` | `[]` | Extra thinking phrases appended to the base pool (also honored during night hours). |
 | `showTokPerSec` | `boolean` | `false` | Show an estimated `~tok/s` prefix while streaming. The value is derived from delta text, not provider usage. |
-| `workRemindAt` | `number` | `0` | After this many hours of accumulated work, surface a break reminder (0–24; `0` disables). |
+| `workRemindAt` | `number` | `0` | After this many hours of cumulative active work time across turns (excluding idle gaps), surface a break reminder (0–24; `0` disables). |
 | `hud` | `boolean` | `true` | Master switch for the compact HUD suffix. `false` hides every badge. |
 | `contextWarnAt` | `number` | `80` | Context-pressure percentage that adds `⚠` to the `ctx` badge. |
 | `contextDangerAt` | `number` | `95` | Context-pressure percentage that adds `⛔` instead. |
@@ -210,8 +212,9 @@ The DSH `0.2.x` definition contract:
 | `apply(state, event)` | Pure transition. Returns the **same reference** for events this unit does not model, so the host performs no downstream work. |
 | `wire.viewSchema` | Validates the client-facing value before it leaves the host. |
 | `wire.view(state)` | Renders the whole client value. |
+| `wire.summary` | Set to `false` so DSH `0.2.2+` session-list summary reads do not eagerly fold `workingActivity` for every sidebar session. |
 
-The same definition object also carries the older registry spellings — top-level `schema`, `viewSchema`, `view`, and a zero-argument `init` — so one object registers on the `0.1.0-rc.6`, `0.1.2-alpha.2`, `0.1.7-rc.2`, and `0.2.x` registries without a version probe. `stateOf(session, key)` is used on hosts that expose it to overlay live-only facts (the current `⏵` narration and the first-token instant) onto the folded value; hosts without it fall back to the narration carried by settled messages.
+The same definition object also carries the older registry spellings — top-level `schema`, `viewSchema`, `view`, and a zero-argument `init` — so one object registers on the `0.1.0-rc.6`, `0.1.2-alpha.2`, `0.1.7-rc.2`, and `0.2.x` registries without a version probe. On DSH `0.2.2+`, the plugin retains the `ProjectionHandle` returned by `register()` and reads state through `handle.stateOf(session)` (falling back to `registry.stateOf(session, key)` on older lines) to overlay live-only facts (the current `⏵` narration and the first-token instant) onto the folded value; hosts without it fall back to the narration carried by settled messages.
 
 The client-facing value:
 
@@ -230,6 +233,8 @@ interface WorkingActivityView {
   turnStartedAt: number   // epoch ms the current turn began (0 when idle)
   updatedAt: number       // timestamp of the last folded event
   lang: 'zh' | 'en'       // language `line` was rendered in
+  stalled?: 'approval' | 'retry' | 'compaction' // active stall reason for UI styling
+  failed?: boolean        // whether the settled tool or turn ended in failure
 }
 ```
 
@@ -247,7 +252,7 @@ const activity = useProjection('workingActivity')
 
 `publish: true` appends a log-only working-activity record for consumers that replay the session log. It is **off by default**: the first-party TUI, Web UI, and GUI read the projection, and appending to the shared log is only useful to a replaying consumer.
 
-**DSH `0.2.x` (`0.2.0-rc.2` / `0.2.1-rc.2`).** The write uses `session.appendPluginRecord()` with the record type `plugin:working-activity/status`. The host marks the record `ignorable: true`; an unrecognized record is retained and skipped, so it does not make the session unresumable.
+**DSH `0.2.x` (`0.2.0-rc.2` / `0.2.1-rc.2` / `0.2.2-rc.5` / `0.2.3-alpha`).** The write uses `appendPluginRecord()` with the record type `plugin:working-activity/status` (with fallback resolution to `@deepseek-ai/dsh-session-store` on `0.2.3-alpha.4+`). The host marks the record `ignorable: true`; an unrecognized record is retained and skipped, so it does not make the session unresumable.
 
 **Older corridors (`0.1.0-rc.6` through `0.1.7-rc.2`).** `appendPluginRecord` does not exist there, so the plugin falls back to the legacy `activity/status` session event appended through `session.append()`. That generation has no ignorable marker, so at load the plugin registers the type in every reachable `dsh-session` copy — including the copy the persistence validator resolves — to keep resume and persistence reads working. Registration is unconditional and idempotent, and also covers logs written by an earlier `publish: true` configuration. A residual risk remains if a reader resolves a `dsh-session` copy the plugin cannot reach from its anchors; the first-party surfaces do not need publishing.
 
@@ -280,19 +285,22 @@ The node half supports the host lines below. The surface columns describe which 
 |---|---|---|---|---|
 | `0.1.0-rc.6` | Maintained¹ | Not supported | Not supported | Legacy projection-shape test; runtime registration fixture |
 | `0.1.2-alpha.2` | Maintained¹ | Not supported | Not supported | `pnpm run test:alpha2` (published host graph fixture) |
-| `0.1.7-rc.2` | Supported | Supported | Not applicable² | `pnpm run test:rc2` (published host graph fixture) |
-| `0.2.0-rc.2` | Supported | Supported | Supported³ | Main suite + RC2 host fixture + client-bundle gate + GUI contract gate |
-| `0.2.1-rc.2` | Supported | Supported | Supported³ | Main suite + RC2 host fixture + client-bundle gate + GUI contract gate |
+| `0.1.7-rc.2` | Supported | Supported | Not applicable² | Compatible peer range & `0.1.7` host audit baseline |
+| `0.2.0-rc.2` | Supported | Supported | Supported³ | GUI `0.22.4` recommended baseline + GUI contract gate |
+| `0.2.1-rc.2` | Supported | Supported | Supported³ | `pnpm run test:rc2` (isolated host fixture) + vocabulary gate |
+| `0.2.2-rc.5` | Supported (`dsh-tui@0.20.2`) | Supported | Supported³ | Main suite + all publish gates + client-bundle + GUI contract gate |
+| `0.2.3-alpha.4+` | Forward-compatible⁴ | Forward-compatible⁴ | Forward-compatible⁴ | Peer range `^0.2.3-alpha.1` + forward-compatible gates |
 
 ¹ Maintained for compatibility and exercised by isolated fixtures / shape assertions; the main development tree is no longer compiled against this line.
 ² The desktop GUI ships the 0.2.x kernel line; `0.1.7-rc.2` is not a GUI target.
-³ The desktop GUI reuses the Web client entry. GUI `0.22.4` recommends DSH `0.2.0-rc.2`, which the peer range covers. `docs/gui-compatibility.md` records the verified contract, evidence, and remaining limits.
+³ The desktop GUI reuses the Web client entry. `deepseek-harness-desktop@0.22.4` recommends DSH `0.2.0-rc.2`, which the peer range covers. `docs/gui-compatibility.md` records the verified contract, evidence, and remaining limits.
+⁴ `0.2.3-alpha.4` splits `appendPluginRecord`/`pluginRecordOf` into `@deepseek-ai/dsh-session-store` and promotes React (`^19.3.1` in `@deepseek-ai/dsh-client-ui-react`) and `@deepseek-ai/dsh-client-ui-slots` to `immediately: true` web boot rows; the bundle's `require('react/jsx-runtime')`, peer ranges, and verification gates handle both lines.
 
 Notes:
 
-- **TUI** requires a `dsh-tui` release whose DSH adapter supports the same host line. The current `dsh-tui` line targets `0.2.x` and maintains its own activity-line/projection consumption; it mounts this package with `publish: false`. The `${activity}` prompt slot is registered only when the host composes `tuiPrompt`, which the current DSH line does not.
-- **Web UI** requires the `0.1.7-rc.2`, `0.2.0-rc.2`, or `0.2.1-rc.2` client cohort. The browser bundle is built against the RC2 shell seed table (`react`, `react/jsx-runtime`, `react-dom`, `@deepseek-ai/cordis`, `zod`, `@tanstack/react-virtual`, `@deepseek-ai/dsh-client-store`, `-ui-slots`, `-ui-primitives`, `-ui-dockkit`); the `0.1.7-rc.2` shell is a subset that also resolves the bundle's only value import, `react/jsx-runtime`.
-- **Desktop GUI** shares the Web entry: `platform: "web"`, the same dock seat, and the same projection. React 19 is covered by the peer range; the plugin itself runs inside the kernel Web client (React 18.3.1 on the current line), not the GUI host's React tree. The GUI must seed `react/jsx-runtime` and compose the three boot rows listed above. Run `pnpm run verify:gui` to check the GUI contract (the gate skips when the GUI checkout is absent).
+- **TUI** requires a `dsh-tui` release whose DSH adapter supports the same host line. `dsh-tui@0.20.2` validates against DSH `0.2.2-rc.5` and maintains its own activity-line/projection consumption; it mounts this package with `publish: false`. The `${activity}` prompt slot is registered only when the host composes `tuiPrompt`, which the current DSH line does not.
+- **Web UI** supports the `0.1.7-rc.2` and `0.2.x` (`0.2.0-rc.2` through `0.2.2-rc.5`, plus `0.2.3-alpha.4+` forward compatibility) client cohorts. On `0.2.0–0.2.2` the browser bundle builds against the shell seed table (`react`, `react/jsx-runtime`, `react-dom`, `@deepseek-ai/cordis`, `zod`, `@tanstack/react-virtual`, `@deepseek-ai/dsh-client-store`, `-ui-slots`, `-ui-primitives`, `-ui-dockkit`); on `0.2.3-alpha.4+` the sole runtime import (`react/jsx-runtime`) is served by `@deepseek-ai/dsh-client-ui-react`.
+- **Desktop GUI** shares the Web entry: `platform: "web"`, the same dock seat, and the same projection. React 19 is covered by the peer range; on `0.2.0–0.2.2` the plugin runs inside the kernel Web client (React 18.3.1), not the GUI host's React 19 tree. Run `pnpm run verify:gui` to check the GUI contract (plugin-self checks always run; GUI checkout checks skip when absent).
 - **Legacy record consumers** (for example terminal UIs that replay the session log) can set `publish: true` on any supported line. On `0.2.x` this is an ignorable plugin record; on older lines it is the legacy `activity/status` event backed by the registration shim.
 - **HUD availability** is composition- and log-dependent: `request/context`, `todo/write`, `goal/change`, `plan/mode`, `team/*`, and `subagent/catalog` exist on the `0.1.2-alpha.2` line; `job/*` and `agent/inbox/spliced` appear on the `0.1.7+` line (not on `0.1.2-alpha.2`). A missing source renders no badge — never a guessed value.
 
@@ -342,17 +350,18 @@ pnpm install --frozen-lockfile
 pnpm run build              # host tsc + client tsc into lib/types/
 pnpm run build:client       # browser bundle into lib/client.js
 pnpm test                   # unit + host integration tests (vitest)
-pnpm run verify:deps        # manifest dependency gate
-pnpm run verify:lockfiles   # lockfile agreement gate
+pnpm run verify:deps        # manifest dependency & optional-peer gate
+pnpm run verify:lockfiles   # lockfile agreement gate (incl. peerDependenciesMeta)
 pnpm run verify:host-vocabulary
+pnpm run verify:registration # split-tree validator registration gate
 pnpm run verify:client-bundle
-pnpm run verify:gui         # desktop GUI contract (skips when the GUI checkout is absent)
+pnpm run verify:gui         # desktop GUI contract (plugin-self checks always run)
 pnpm run prepublishOnly     # all publish gates
 pnpm run test:alpha2        # isolated 0.1.2-alpha.2 host fixture
 pnpm run test:rc2           # isolated 0.2.1-rc.2 host fixture
 ```
 
-The main development graph is pinned to DSH `0.2.1-rc.2` (Cordis 4.0.5). The `test:alpha2` and `test:rc2` fixtures each carry their own lockfile and published host graph, so mutually exclusive peer sets never mix. A parent rebuild must be followed by a fixture reinstall (`pnpm run test:rc2` does both).
+The main development graph is pinned to DSH `0.2.2-rc.5` (Cordis 4.1.0, Schemastery 3.19.0; frozen `@deepseek-ai/dsh-invariants@0.2.0-rc.2`). The `test:alpha2` and `test:rc2` fixtures each carry their own lockfile and published host graph, so mutually exclusive peer sets never mix. A parent rebuild must be followed by a fixture reinstall (`pnpm run test:rc2` does both).
 
 The client bundle is a closure-factory artifact loaded with `window.__ModuleLoader__.load({ id, factory })`. It is checked without a browser: loader contract, module-specifier purity against the RC2 seed table, declared client row, and the dock registration + render branches.
 
@@ -364,7 +373,7 @@ The client bundle is a closure-factory artifact loaded with `window.__ModuleLoad
 
 **Tool count stays at 0 and the line freezes on the first tool.** This is the pre-`0.1.7-rc.2` `tool/result` correlation break. Upgrade to the current package release; the fix reads the call id from `message.source.callId` / `message.toolCallId` and the failure flag from `message.isError`.
 
-**A session fails to resume after enabling `publish`.** On DSH `0.2.0-rc.2` / `0.2.1-rc.2`, published snapshots are ignorable plugin records and cannot block resume. On older corridors the plugin registers the legacy type in every reachable `dsh-session` copy; if a reader resolves a copy the plugin cannot reach, disable `publish`. The first-party surfaces do not need it.
+**A session fails to resume after enabling `publish`.** On DSH `0.2.x` (`0.2.0-rc.2` through `0.2.2-rc.5` and `0.2.3-alpha`), published snapshots are ignorable plugin records and cannot block resume. On older corridors the plugin registers the legacy type in every reachable `dsh-session` copy; if a reader resolves a copy the plugin cannot reach, disable `publish`. The first-party surfaces do not need it.
 
 **The invariant companion does not run.** The bundle patch mounts only the `working-activity` row. Add the registry and companion rows explicitly in the profile's user layer:
 

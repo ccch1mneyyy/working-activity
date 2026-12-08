@@ -25,11 +25,14 @@
  * classified from the tree's *own* session catalog — never from a version
  * string, so a re-tagged release cannot silently change tiers:
  *
- *   chunk-stream    KNOWN_SESSION_EVENT_TYPES has `assistant/chunk`.
- *                   (observed: 0.1.0-rc.6, 0.1.2-alpha.2)
- *   attempt-stream  no `assistant/chunk`, but `assistant/attempt` + the live
- *                   `agent/assistant-stream` frame event.
- *                   (observed: 0.1.7-rc.1/rc.2, 0.2.0-rc.2, 0.2.1-rc.2)
+ *   chunk-stream       KNOWN_SESSION_EVENT_TYPES has `assistant/chunk`.
+ *                      (observed: 0.1.0-rc.6, 0.1.2-alpha.2)
+ *   attempt-stream     no `assistant/chunk`, has `assistant/attempt` + live
+ *                      `agent/assistant-stream` frames, pre-0.2.2 projection.
+ *                      (observed: 0.1.7-rc.1/rc.2, 0.2.0-rc.2, 0.2.1-rc.2)
+ *   attempt-stream-v2  `attempt-stream` plus graduated `team/mode` and 0.2.2+
+ *                      `ProjectionHandle` / `wire.summary` + plugin records.
+ *                      (observed: 0.2.2-rc.5, 0.2.3-alpha.4+)
  *
  * A tree that matches neither corridor fails: that is the drift alarm for a new
  * Host line, and the fix is to review this table against the new Host, not to
@@ -74,25 +77,55 @@ const PACKAGE_ROOT = fileURLToPath(new URL('..', import.meta.url))
 
 const HOST_PACKAGES = {
   session: '@deepseek-ai/dsh-session',
+  sessionStore: '@deepseek-ai/dsh-session-store',
+  projection: '@deepseek-ai/dsh-session-projection',
   llm: '@deepseek-ai/dsh-llm',
   agent: '@deepseek-ai/dsh-agent',
 }
 
-/** Session event types the tracker switches on. */
+/** Host packages that only exist on newer corridors (e.g. 0.2.3+ session-store split). */
+const OPTIONAL_HOST_PACKAGES = new Set(['sessionStore'])
+
+/** Core session event types the tracker switches on across every corridor. */
 const TRACKED_SESSION_EVENTS = ['tool/result', 'tool/call', 'assistant/message', 'turn/start', 'turn/end', 'step/start']
+
+/** Modern (0.1.7+ / 0.2.x) stall, route, task-boundary, and HUD session events. */
+const MODERN_SESSION_EVENTS = [
+  'assistant/attempt',
+  'model/selection',
+  'llm/retry',
+  'llm/retry-started',
+  'approval/asked',
+  'approval/decided',
+  'compaction/start',
+  'compaction/end',
+  'request/context',
+  'todo/write',
+  'job/registered',
+  'job/settled',
+  'subagent/catalog',
+  'team/member',
+  'team/task',
+  'goal/change',
+  'plan/mode',
+  'agent/inbox/spliced',
+]
 
 /**
  * Tier of one row on one corridor. `required` fails the run when the surface is
  * absent; `legacy-tolerated` accepts absence (see the header comment). The
- * three shapes below are the whole vocabulary of the table:
+ * shapes below are the whole vocabulary of the table:
  *
- *   EVERY_CORRIDOR  the surface survived the rename and must exist everywhere
- *   LEGACY_LINE     only the rc.* / alpha.* lines ship it
- *   MODERN_LINE     only the 0.1.7+ line ships it
+ *   EVERY_CORRIDOR  the surface survived across all supported lines
+ *   LEGACY_LINE     only the pre-0.1.5 rc.* / alpha.* lines ship it
+ *   MODERN_LINE     0.1.7+ / 0.2.x lines ship it
+ *   V022_LINE       0.2.2+ lines ship it (graduated agent-team, ProjectionHandle,
+ *                   wire.summary, ignorable plugin-record helpers)
  */
-const EVERY_CORRIDOR = { 'chunk-stream': 'required', 'attempt-stream': 'required' }
-const LEGACY_LINE = { 'chunk-stream': 'required', 'attempt-stream': 'legacy-tolerated' }
-const MODERN_LINE = { 'chunk-stream': 'legacy-tolerated', 'attempt-stream': 'required' }
+const EVERY_CORRIDOR = { 'chunk-stream': 'required', 'attempt-stream': 'required', 'attempt-stream-v2': 'required' }
+const LEGACY_LINE = { 'chunk-stream': 'required', 'attempt-stream': 'legacy-tolerated', 'attempt-stream-v2': 'legacy-tolerated' }
+const MODERN_LINE = { 'chunk-stream': 'legacy-tolerated', 'attempt-stream': 'required', 'attempt-stream-v2': 'required' }
+const V022_LINE = { 'chunk-stream': 'legacy-tolerated', 'attempt-stream': 'legacy-tolerated', 'attempt-stream-v2': 'required' }
 
 /**
  * The contract table. Every row is one surface the plugin consumes; `check`
@@ -114,6 +147,30 @@ const ROWS = [
     expect: "KNOWN_SESSION_EVENT_TYPES has 'assistant/chunk' (streamed delta carrier on the rc.*/alpha.* lines)",
     check: snap => eventKnown(snap, 'assistant/chunk'),
   },
+  ...MODERN_SESSION_EVENTS.map(event => ({
+    id: `session:${event}`,
+    tiers: MODERN_LINE,
+    expect: `KNOWN_SESSION_EVENT_TYPES has '${event}' (PR #16/#17/#18 stall/HUD/task-boundary vocabulary)`,
+    check: snap => eventKnown(snap, event),
+  })),
+  {
+    id: 'session:team/mode',
+    tiers: V022_LINE,
+    expect: "KNOWN_SESSION_EVENT_TYPES has 'team/mode' (graduated dsh-agent-team vocabulary on 0.2.2+)",
+    check: snap => eventKnown(snap, 'team/mode'),
+  },
+  {
+    id: 'session:appendPluginRecord',
+    tiers: V022_LINE,
+    expect: '@deepseek-ai/dsh-session (or dsh-session-store on 0.2.3+) exports `appendPluginRecord` for ignorable plugin records',
+    check: snap => declaredInAny(snap, ['session', 'sessionStore'], /\bexport\b[^\n;]*\bappendPluginRecord\b/, 'appendPluginRecord'),
+  },
+  {
+    id: 'session:pluginRecordOf',
+    tiers: V022_LINE,
+    expect: '@deepseek-ai/dsh-session (or dsh-session-store on 0.2.3+) exports `pluginRecordOf` for reading ignorable plugin records',
+    check: snap => declaredInAny(snap, ['session', 'sessionStore'], /\bexport\b[^\n;]*\bpluginRecordOf\b/, 'pluginRecordOf'),
+  },
   {
     id: 'agent:agent/status',
     tiers: EVERY_CORRIDOR,
@@ -123,7 +180,7 @@ const ROWS = [
   {
     id: 'agent:agent/assistant-stream',
     tiers: MODERN_LINE,
-    expect: "@deepseek-ai/dsh-agent declares the cordis event 'agent/assistant-stream' (live delta carrier on the 0.1.7 line)",
+    expect: "@deepseek-ai/dsh-agent declares the cordis event 'agent/assistant-stream' (live delta carrier on the 0.1.7+ line)",
     check: snap => declared(snap, 'agent', /'agent\/assistant-stream'/, "cordis event 'agent/assistant-stream'"),
   },
   {
@@ -147,7 +204,7 @@ const ROWS = [
   {
     id: 'llm:ToolResultMessage.isError',
     tiers: MODERN_LINE,
-    expect: 'dsh-llm ToolResultMessage declares `isError` (the failure flag beside `error` on the 0.1.7 line)',
+    expect: 'dsh-llm ToolResultMessage declares `isError` (the failure flag beside `error` on the 0.1.7+ line)',
     check: snap => messageIsError(snap),
   },
   {
@@ -171,7 +228,7 @@ const ROWS = [
   {
     id: 'session:Session.snapshotEvents()',
     tiers: MODERN_LINE,
-    expect: 'dsh-session Session declares `snapshotEvents()` (the 0.1.7 replacement for the `events` getter)',
+    expect: 'dsh-session Session declares `snapshotEvents()` (the 0.1.7+ replacement for the `events` getter)',
     check: snap => declared(snap, 'session', /\bsnapshotEvents\s*\(/, 'Session.snapshotEvents()'),
   },
   ...['attemptId', 'revision', 'outcome'].map(field => ({
@@ -180,6 +237,30 @@ const ROWS = [
     expect: `dsh-agent AssistantStreamFrame declares \`${field}\``,
     check: snap => frameField(snap, field),
   })),
+  {
+    id: 'projection:SessionProjectionRegistry.register',
+    tiers: EVERY_CORRIDOR,
+    expect: 'dsh-session-projection SessionProjectionRegistry declares `register(...)`',
+    check: snap => declared(snap, 'projection', /\bregister\s*</, 'SessionProjectionRegistry.register()'),
+  },
+  {
+    id: 'projection:ProjectionDefinition.wire',
+    tiers: MODERN_LINE,
+    expect: 'dsh-session-projection ProjectionDefinition declares `wire` carrying `viewSchema` and `view`',
+    check: snap => projectionWire(snap, false),
+  },
+  {
+    id: 'projection:ProjectionDefinition.wire.summary',
+    tiers: V022_LINE,
+    expect: 'dsh-session-projection ProjectionDefinition.wire declares `summary?: boolean` (0.2.2+ summary exclusion contract)',
+    check: snap => projectionWire(snap, true),
+  },
+  {
+    id: 'projection:ProjectionHandle',
+    tiers: V022_LINE,
+    expect: 'dsh-session-projection exports `ProjectionHandle` with `stateOf`, `readerFor`, and `dispose` (0.2.2+ registration handle)',
+    check: snap => projectionHandle(snap),
+  },
 ]
 
 // ---------------------------------------------------------------------------
@@ -315,7 +396,9 @@ async function loadSessionEventTypes(sessionPkg) {
 
 function classifyCorridor(events) {
   if (events.has('assistant/chunk')) return 'chunk-stream'
-  if (events.has('assistant/attempt')) return 'attempt-stream'
+  if (events.has('assistant/attempt')) {
+    return events.has('team/mode') ? 'attempt-stream-v2' : 'attempt-stream'
+  }
   return 'unknown'
 }
 
@@ -457,6 +540,20 @@ function declared(snap, packageKey, pattern, label) {
     : { ok: true, detail: `${label} declared in ${file.rel}` }
 }
 
+function declaredInAny(snap, packageKeys, pattern, label) {
+  const checked = []
+  for (const key of packageKeys) {
+    const pkg = snap.packages[key]
+    if (pkg === null) continue
+    checked.push(HOST_PACKAGES[key])
+    const file = findDeclaringFile(pkg, pattern)
+    if (file !== null) return { ok: true, detail: `${label} declared in ${HOST_PACKAGES[key]}/${file.rel}` }
+  }
+  return checked.length === 0
+    ? { ok: false, detail: `none of ${packageKeys.map(k => HOST_PACKAGES[k]).join(', ')} is resolvable from this tree` }
+    : { ok: false, detail: `no declaration for ${label} in ${checked.join(' or ')}` }
+}
+
 function sessionPayload(snap, event, pattern, label) {
   const pkg = snap.packages.session
   if (pkg === null) return { ok: false, detail: `${HOST_PACKAGES.session} is not resolvable from this tree` }
@@ -552,6 +649,42 @@ function frameField(snap, field) {
     : { ok: false, detail: `AssistantStreamFrame declares no \`${field}\` (${file.rel})` }
 }
 
+function projectionWire(snap, requireSummary) {
+  const pkg = snap.packages.projection
+  if (pkg === null) return { ok: false, detail: `${HOST_PACKAGES.projection} is not resolvable from this tree` }
+  const file = findDeclaringFile(pkg, /export\s+interface\s+ProjectionDefinition\b/)
+  if (file === null) return { ok: false, detail: 'no `interface ProjectionDefinition` declaration in dsh-session-projection' }
+  const def = typeBody(packageText(pkg), 'ProjectionDefinition')
+  if (def === null) return { ok: false, detail: `ProjectionDefinition body not readable (${file.rel})` }
+  const wireMatch = /\bwire\s*\?\s*:/.exec(def.text)
+  if (wireMatch === null) return { ok: false, detail: `ProjectionDefinition declares no \`wire\` (${file.rel})` }
+  const wireBody = blockBody(def.text, wireMatch.index + wireMatch[0].length)
+  if (wireBody === null) return { ok: false, detail: `ProjectionDefinition.wire block not readable (${file.rel})` }
+  if (requireSummary) {
+    return /\bsummary\s*\?\s*:\s*boolean\b/.test(wireBody)
+      ? { ok: true, detail: `ProjectionDefinition.wire.summary?: boolean (${file.rel})` }
+      : { ok: false, detail: `ProjectionDefinition.wire declares no \`summary?: boolean\` (${file.rel})` }
+  }
+  const hasViewSchema = /\bviewSchema\s*:/.test(wireBody)
+  const hasView = /\bview\s*\(/.test(wireBody)
+  return hasViewSchema && hasView
+    ? { ok: true, detail: `ProjectionDefinition.wire.{viewSchema, view} (${file.rel})` }
+    : { ok: false, detail: `ProjectionDefinition.wire missing ${[!hasViewSchema && 'viewSchema', !hasView && 'view'].filter(Boolean).join(', ')} (${file.rel})` }
+}
+
+function projectionHandle(snap) {
+  const pkg = snap.packages.projection
+  if (pkg === null) return { ok: false, detail: `${HOST_PACKAGES.projection} is not resolvable from this tree` }
+  const file = findDeclaringFile(pkg, /export\s+interface\s+ProjectionHandle\b/)
+  if (file === null) return { ok: false, detail: 'no `interface ProjectionHandle` declaration in dsh-session-projection' }
+  const handle = typeBody(packageText(pkg), 'ProjectionHandle')
+  if (handle === null) return { ok: false, detail: `ProjectionHandle body not readable (${file.rel})` }
+  const missing = ['stateOf', 'readerFor', 'dispose'].filter(m => !new RegExp(`\\b${m}\\s*\\(`).test(handle.text))
+  return missing.length === 0
+    ? { ok: true, detail: `ProjectionHandle.{stateOf, readerFor, dispose} (${file.rel})` }
+    : { ok: false, detail: `ProjectionHandle missing ${missing.join(', ')} (${file.rel})` }
+}
+
 function describe(snap, key) {
   const pkg = snap.packages[key]
   return pkg === null ? `${HOST_PACKAGES[key]} (unresolved)` : pkg.root
@@ -570,7 +703,8 @@ function main(snap) {
   console.log(`verify-host-vocabulary: tree ${snap.tree}`)
   for (const [key, name] of Object.entries(HOST_PACKAGES)) {
     const pkg = snap.packages[key]
-    console.log(`  host ${name.padEnd(28)} ${pkg === null ? 'UNRESOLVED' : pkg.version}`)
+    if (pkg === null && OPTIONAL_HOST_PACKAGES.has(key)) continue
+    console.log(`  host ${name.padEnd(36)} ${pkg === null ? 'UNRESOLVED' : pkg.version}`)
   }
   if (corridor === 'unknown') {
     console.error('verify-host-vocabulary: FAIL — unrecognized Host corridor')

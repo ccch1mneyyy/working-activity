@@ -17,7 +17,7 @@
  * assertion failure.
  */
 import assert from 'node:assert/strict'
-import { cpSync, mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -43,15 +43,33 @@ try {
   cpSync(sessionSrc, copyA, { recursive: true })
   cpSync(sessionSrc, copyB, { recursive: true })
   // The copies' own imports (cordis & co.) resolve by walking up to the
-  // fixture's node_modules — mirror the peer set from the real install so
-  // the fixture tree is self-contained. Symlink realpaths: their own
-  // transitive deps keep resolving inside the pnpm store.
-  const fixtureScope = join(fixture, 'node_modules', '@deepseek-ai')
+  // fixture's node_modules — mirror every declared dependency/peer from the
+  // resolved dsh-session manifest so the fixture tree is self-contained across
+  // host releases (e.g. 0.2.2-rc.5 added @deepseek-ai/dsh-util-values).
+  // Use 'junction' on Windows so directory links succeed without elevation.
+  const fixtureNodeModules = join(fixture, 'node_modules')
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+  const sessionManifest = JSON.parse(readFileSync(join(sessionSrc, 'package.json'), 'utf8'))
+  const sessionDeps = new Set([
+    ...Object.keys(sessionManifest.dependencies ?? {}),
+    ...Object.keys(sessionManifest.peerDependencies ?? {}),
+    ...Object.keys(sessionManifest.optionalDependencies ?? {}),
+    '@deepseek-ai/cordis',
+    '@deepseek-ai/dsh-brand',
+    '@deepseek-ai/dsh-llm',
+    '@deepseek-ai/dsh-scope',
+    '@deepseek-ai/dsh-typert-protocol',
+    '@deepseek-ai/dsh-invariants',
+    '@deepseek-ai/dsh-util-values',
+  ])
   const sessionReq = createRequire(join(sessionSrc, 'package.json'))
-  for (const dep of ['@deepseek-ai/cordis', '@deepseek-ai/dsh-brand', '@deepseek-ai/dsh-llm',
-    '@deepseek-ai/dsh-scope', '@deepseek-ai/dsh-typert-protocol', '@deepseek-ai/dsh-invariants']) {
+  for (const dep of sessionDeps) {
     try {
-      symlinkSync(dirname(realpathSync(sessionReq.resolve(`${dep}/package.json`))), join(fixtureScope, dep.split('/')[1]), 'dir')
+      const target = dirname(realpathSync(sessionReq.resolve(`${dep}/package.json`)))
+      const linkPath = join(fixtureNodeModules, ...dep.split('/'))
+      if (existsSync(linkPath)) continue
+      mkdirSync(dirname(linkPath), { recursive: true })
+      symlinkSync(target, linkPath, linkType)
     } catch {
       // Not installed in this dev tree — the copies only fail if they actually import it.
     }

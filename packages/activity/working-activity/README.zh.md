@@ -14,9 +14,11 @@ DeepSeek Harness（DSH）的实时工作状态行插件。agent 工作期间，�
 | | |
 |---|---|
 | 包名 | `dsh-working-activity` |
-| 宿主 | DSH `0.1.0-rc.6` 至 `0.2.1-rc.2`（见[兼容性](#兼容性)） |
+| 宿主 | DSH `0.1.0-rc.6` 至 `0.2.2-rc.5`（含 `0.2.3-alpha` 前瞻兼容；见[兼容性](#兼容性)） |
 | 界面 | TUI · Web UI · 桌面 GUI |
 | 传输 | 会话投影 `workingActivity`；可选的 ignorable `plugin:working-activity/status` 记录 |
+| 子路径导出 | `.`、`./client`、`./config`、`./events`、`./frames`、`./invariant`、`./lang`、`./projection`、`./status` |
+| Peer 策略 | 全部 12 项框架 `peerDependencies` 在 `peerDependenciesMeta` 均标为 `optional: true` |
 | 运行时 | Node `^22.19 \|\| >=24` |
 | 许可证 | BSD-3-Clause |
 
@@ -42,11 +44,11 @@ DeepSeek Harness（DSH）的实时工作状态行插件。agent 工作期间，�
 ## 功能
 
 - **相位感知的状态行。** 状态行按 `waiting` → `thinking` → `tool` → `done` 移动。每个相位有独立的文案池、轮换节奏与耗时格式；已结算的相位展示固定的收尾摘要，而不是继续计数的计时器。
-- **真实的工具活动。** 运行中的工具渲染为*动词 + 参数细节 + 已耗时*（`跑个命令 npm test · 12s`）。结果与调用按精确 call id 配对；失败的工具使用失败文案并带 `✗` 标记。
+- **真实的工具活动。** 运行中的工具渲染为*动词 + 参数细节 + 已耗时*（`跑个命令 npm test · 12s`）。结果与调用按精确 call id 配对；已结算的失败工具使用失败文案并带 `✗` 标记（`minimal` 模式同样保留 `✗`）。
 - **回合摘要。** `turn/end` 后状态行变为 `搞定 ✓ · 4 工具 · 总1m23s · 想12s 干11s`——完成工具数、思考耗时与干活耗时——并短暂钉住最后一个工具的片段。
 - **任务级总用时。** `总` 计时的是整轮任务，不是当前这条消息回合。用户在一次回合进行中插话时，下一条 next-turn 输入会留在队列里，任务跨回合继续；回合结束时队列为空才结束任务，下一条消息开启新任务。done 摘要里的工具数、思考/干活耗时与 token 也按任务聚合。任务边界依赖 `agent/inbox/spliced`（`0.1.7+`）；更早的宿主没有该信号时退回按回合计时。
-- **紧凑 HUD。** 状态行末尾拼接一组会话运行事实：上下文压力（`ctx 62%`，达到警告阈值加 `⚠`，危险阈值加 `⛔`）、待办进度（`2/5 待办`）、后台任务、直接子代理或 Agent Team 成员、持久目标轮次、计划模式、排队输入。每个信号都可单独开关；宿主没有发布该信号时直接不渲染。
-- **实时自述。** `narrate` 默认开启：插件注入一条简短的系统提示词约定，要求模型在每个步骤开始时写一行 `⏵ …`。该行实时显示在状态行中，持久消息里仍然保留它。
+- **紧凑 HUD。** 状态行末尾拼接一组会话运行事实：上下文压力（`ctx 62%`，达到警告阈值加 `⚠`，危险阈值加 `⛔`）、待办进度（`2/5 待办`）、后台任务、直接子代理或 Agent Team 成员与活跃 `teamTasks`（兼容 `0.2.2+` 毕业后的持续队友）、持久目标轮次、计划模式、排队输入。每个信号都可单独开关；宿主没有发布该信号时直接不渲染。
+- **实时自述。** `narrate` 默认开启：插件注入一条简短的系统提示词约定，要求模型在每个步骤开始时写一行 `⏵ …`。该行实时显示在状态行中，持久消息里仍然保留它。设为 `narrate: false` 时既不注入提示词段，也不从模型输出中提取 `⏵`。
 - **双语、按特性开关的文案。** 中英文案池、日间/深夜变体、长思考分档、周末与节假日文案、稀有彩蛋、工具连击、模型切换梗与失败文案都可独立开关。`phrases: false` 或 `mode: minimal` 渲染朴素功能标签。
 - **构造上无侵入。** 插件不注册工具、不追加 surface 事件、不进入派生的模型历史。它唯一可能影响提示词的部分是可选的自述约定。
 - **可选的不变量伴生插件。** `./invariant` 校验本包自己的活动快照——legacy `activity/status` 事件与当前 `plugin:working-activity/status` 记录两种拼写——检查相位词表、非空 `line` 与有限非负指标，覆盖已加载会话以及之后的每次追加。
@@ -59,7 +61,7 @@ node 半边为每个会话维护一个 `ActivityTracker`，输入有四类：
 1. **持久会话事件**——`turn/start`、`step/start`、`assistant/message`、`tool/call`、`tool/result`、`turn/end`、`assistant/attempt`、`model/selection`，以及压缩、审批与重试信号。
 2. **实时 assistant-stream 帧**——`agent/assistant-stream`（`start` / `chunk` / `end`）。当前宿主线上，流式增量、首 token 时刻与 `⏵` 自述都由这些帧承载。
 3. **agent 状态**——`agent/status`（`idle` / `running`）。
-4. **HUD 特性事件**——`request/context`（路由上下文窗口）、`todo/write`、`job/registered` / `job/settled`、`subagent/catalog`、`team/member` / `team/task`、`goal/change`、`plan/mode` 与 `agent/inbox/spliced`。旧宿主线缺少某个信号是能力缺失，不是损坏：对应的徽章直接省略。
+4. **HUD 特性事件**——`request/context`（路由上下文窗口）、`todo/write`、`job/registered` / `job/settled`、`subagent/catalog`、`team/member` / `team/task` / `team/mode`、`goal/change`、`plan/mode` 与 `agent/inbox/spliced`。旧宿主线缺少某个信号是能力缺失，不是损坏：对应的徽章直接省略。
 
 tracker 渲染一行纯文本，并通过两条通道对外提供同一个值：
 
@@ -82,7 +84,7 @@ tracker 渲染一行纯文本，并通过两条通道对外提供同一个值：
 
 ## 安装
 
-本包是**自挂载 bundle**：声明了 `dsh.bundle.patch`（`cordis.patch.yml`），官方 CLI 既安装本包，也会把它追加到 profile 的 bundle 层列表。启动时，bundle patch 把 `working-activity` 行插入组合树，无需手动挂载。
+本包是**自挂载 bundle**，全部框架 peer（`@deepseek-ai/*`、`react`）均在 `peerDependenciesMeta` 标为 `"optional": true`，避免 `pnpm` 拉下重复宿主副本，并让 `0.2.1+` 中已缺失的可选宿主服务（如冻结于 `0.2.0-rc.2` 的 `@deepseek-ai/dsh-invariants`）不阻塞安装。本包声明了 `dsh.bundle.patch`（`cordis.patch.yml`），官方 CLI 既安装本包，也会把它追加到 profile 的 bundle 层列表。启动时，bundle patch 把 `working-activity` 行插入组合树，无需手动挂载。
 
 ```sh
 dsh plugin --profile <profile> add dsh-working-activity
@@ -105,7 +107,7 @@ dsh --profile <profile> --dump-config
 
 ### TUI
 
-TUI 支持随 `dsh-tui` 提供。`dsh-tui` 依赖本包，其 profile 通过 `@deepseek-harness-tui/dsh-tui/working-activity` 挂载（该子路径是 re-export，并把 `publish` 固定为 `false`），从 `workingActivity` 投影渲染工作状态行。`dsh-tui` 还复用本包的 `./frames` 预设与 `./config` 解析器，用于帧选择器和 `~/.dsh-tui/working-activity.json` 设置。
+TUI 支持随 `dsh-tui`（如 `0.20.2`，以 DSH `0.2.2-rc.5` 为主验证目标）提供。`dsh-tui` 依赖本包，其 profile 通过 `@deepseek-harness-tui/dsh-tui/working-activity` 挂载（该子路径是 re-export，并把 `publish` 固定为 `false`），从 `workingActivity` 投影渲染工作状态行。`dsh-tui` 及其他宿主也可直接导入本包的 `./frames` 预设、`./config` 解析器、`./lang` 辅助函数（`langNow`、`setLangOverride`、`invalidateLangCache`）与 `./projection` 定义。
 
 把 `dsh-tui` 装进 profile 即可；本插件作为它的依赖自动到达，不要向同一个 profile 再单独 add 一次：
 
@@ -172,18 +174,18 @@ GUI 侧的要求与 Web UI 相同：组合上文三个 boot row，并让 shell �
 |---|---|---|---|
 | `phrases` | `boolean` | `true` | 俏皮文案池。`false` 渲染朴素功能标签；`mode: minimal` 会在未显式设置时关闭它。 |
 | `publish` | `boolean` | `false` | 为会话日志重放型消费者追加只记日志的工作状态记录。DSH `0.2.x` 上是 ignorable 记录（`plugin:working-activity/status`），不影响 resume；旧走廊降级为 legacy `activity/status` 事件。第一方界面读取投影，不需要它。见[会话记录契约](#会话记录契约)。 |
-| `tickMs` | `number` | `500` | 状态渲染 tick，单位 ms（100–5000，步长 50）。活跃相位按自身调度唤醒，并受该值上限约束。 |
+| `tickMs` | `number` | `500` | 状态渲染 tick，单位 ms（`100–5000`，步长 `50`；设为 `0` 进入纯事件驱动模式，关闭周期定时器）。非零时，活跃相位按自身调度唤醒并受该值上限约束。 |
 | `publishIntervalMs` | `number` | `2000` | 状态行稳定时两次发布事件的最小间隔（500–30000，步长 500）。 |
 | `detailLimit` | `number` | `40` | 路径、命令与模式等细节的最大展示长度（8–120）。 |
 | `customActions` | `object` | `{}` | 工具名 → 动作文案池，大小写不敏感匹配。示例：`{"my_deploy": ["部署一下", "上线中"]}`。 |
-| `narrate` | `boolean` | `true` | 向系统提示词注入 `⏵` 自述约定，并展示提取出的行。设为 `false` 则完全由事件推导。 |
-| `lang` | `'auto' \| 'zh' \| 'en'` | `'auto'` | 文案语言。`auto` 的解析顺序：`DSH_TUI_LANG` → `~/.dsh-tui/lang.json` → 操作系统 locale → `zh`。 |
+| `narrate` | `boolean` | `true` | 向系统提示词注入 `⏵` 自述约定，并展示提取出的行。设为 `false` 既省略提示词段，也禁止提取 `⏵`，完全由事件推导。 |
+| `lang` | `'auto' \| 'zh' \| 'en'` | `'auto'` | 文案语言。`auto` 的解析顺序：`./lang` 显式覆盖 → `DSH_TUI_LANG` → `~/.dsh-tui/lang.json` → 操作系统 locale → 默认回退。 |
 | `frames` | `string` | `'moon8'` | 帧预设名。对 UI 消费者是信息性的；`dsh-tui` 自己解析持久化的帧选择。 |
-| `mode` | `'lively' \| 'minimal'` | `'lively'` | `minimal` 只保留功能性信息（朴素标签，无俏皮文案池）；上下文 HUD 仍保留。 |
+| `mode` | `'lively' \| 'minimal'` | `'lively'` | `minimal` 只保留功能性信息（朴素标签、失败工具 `✗` 标记、无俏皮文案池）；上下文 HUD 仍保留。 |
 | `features` | `object` | `{}` | 单特性开关；显式值优先于 `mode` 默认值。 |
-| `customPhrases` | `string[]` | `[]` | 追加到基础思考文案池的额外短句。 |
+| `customPhrases` | `string[]` | `[]` | 追加到基础思考文案池的额外短句（深夜时段同样生效）。 |
 | `showTokPerSec` | `boolean` | `false` | 流式输出时显示估算的 `~tok/s` 前缀。该值由增量文本推导，不是 provider 的 usage。 |
-| `workRemindAt` | `number` | `0` | 累计工作达到该小时数后提示休息（0–24；`0` 关闭）。 |
+| `workRemindAt` | `number` | `0` | 按跨回合累计活跃工作时长达到该小时数后提示休息（不计空闲时间；0–24，`0` 关闭）。 |
 | `hud` | `boolean` | `true` | 紧凑 HUD 后缀的总开关；`false` 隐藏全部徽章。 |
 | `contextWarnAt` | `number` | `80` | 上下文压力达到该百分比时给 `ctx` 徽章加 `⚠`。 |
 | `contextDangerAt` | `number` | `95` | 达到该百分比时改用 `⛔`。 |
@@ -210,8 +212,9 @@ DSH `0.2.x` 的注册定义契约：
 | `apply(state, event)` | 纯转换。对本单元不建模的事件返回**同一个引用**，宿主因此不做任何下游工作。 |
 | `wire.viewSchema` | 客户端值离开宿主前进行校验。 |
 | `wire.view(state)` | 渲染完整的客户端值。 |
+| `wire.summary` | 设为 `false`，避免 DSH `0.2.2+` 会话列表摘要读取为侧边栏每个冷会话触发 `workingActivity` 折叠。 |
 
-同一个定义对象还携带旧注册表拼写——顶层 `schema`、`viewSchema`、`view` 以及零参数 `init`——因此一个对象无需运行时版本探测，就能注册到 `0.1.0-rc.6`、`0.1.2-alpha.2`、`0.1.7-rc.2` 与 `0.2.x` 的注册表。宿主提供 `stateOf(session, key)` 时，插件用它把只在实时阶段存在的事实（当前 `⏵` 自述与首 token 时刻）叠加到折叠值上；没有该接口的宿主回退到已结算消息携带的自述。
+同一个定义对象还携带旧注册表拼写——顶层 `schema`、`viewSchema`、`view` 以及零参数 `init`——因此一个对象无需运行时版本探测，就能注册到 `0.1.0-rc.6`、`0.1.2-alpha.2`、`0.1.7-rc.2` 与 `0.2.x` 的注册表。在 DSH `0.2.2+` 上，插件保留 `register()` 返回的 `ProjectionHandle` 并优先通过 `handle.stateOf(session)` 读取状态（旧线回退 `registry.stateOf(session, key)`），把只在实时阶段存在的事实（当前 `⏵` 自述与首 token 时刻）叠加到折叠值上；没有该接口的宿主回退到已结算消息携带的自述。
 
 客户端值：
 
@@ -230,6 +233,8 @@ interface WorkingActivityView {
   turnStartedAt: number   // 当前回合开始的 epoch 毫秒（idle 时为 0）
   updatedAt: number       // 最后一次折叠事件的时间戳
   lang: 'zh' | 'en'       // 渲染 line 时使用的语言
+  stalled?: 'approval' | 'retry' | 'compaction' // 活跃阻塞原因（供 UI 样式区分）
+  failed?: boolean        // 已结算工具或回合是否以失败结束
 }
 ```
 
@@ -247,7 +252,7 @@ const activity = useProjection('workingActivity')
 
 `publish: true` 会追加只记日志的工作状态记录，供重放会话日志的消费者使用。该项**默认关闭**：第一方 TUI、Web UI 与 GUI 读取投影；只有重放型消费者才需要向共享日志追加。
 
-**DSH `0.2.x`（`0.2.0-rc.2` / `0.2.1-rc.2`）。** 写入使用 `session.appendPluginRecord()`，记录类型为 `plugin:working-activity/status`。宿主会把该记录标记为 `ignorable: true`；无法识别的记录会被保留并跳过，因此不会让会话无法 resume。
+**DSH `0.2.x`（`0.2.0-rc.2` / `0.2.1-rc.2` / `0.2.2-rc.5` / `0.2.3-alpha`）。** 写入使用 `appendPluginRecord()`，记录类型为 `plugin:working-activity/status`（在 `0.2.3-alpha.4+` 支持回退解析 `@deepseek-ai/dsh-session-store`）。宿主会把该记录标记为 `ignorable: true`；无法识别的记录会被保留并跳过，因此不会让会话无法 resume。
 
 **旧走廊（`0.1.0-rc.6` 至 `0.1.7-rc.2`）。** 这些宿主没有 `appendPluginRecord`，插件自动降级为通过 `session.append()` 追加 legacy `activity/status` 会话事件。该代事件没有 ignorable 标记，因此插件在加载时会把类型注册进所有可达的 `dsh-session` 副本——包括持久化校验器实际解析到的那份——以保持 resume 与持久化读取可用。注册是无条件且幂等的，也能读取更早 `publish: true` 配置写下的日志。若某个读取方解析到插件锚点无法触达的 `dsh-session` 副本，仍存在残余风险；第一方界面不需要开启发布。
 
@@ -280,19 +285,22 @@ node 半边支持下列宿主线。界面列表示该宿主线上可用的渲染
 |---|---|---|---|---|
 | `0.1.0-rc.6` | 兼容维护¹ | 不支持 | 不支持 | legacy 投影形状测试；运行时类型注册夹具 |
 | `0.1.2-alpha.2` | 兼容维护¹ | 不支持 | 不支持 | `pnpm run test:alpha2`（已发布宿主图夹具） |
-| `0.1.7-rc.2` | 支持 | 支持 | 不适用² | `pnpm run test:rc2`（已发布宿主图夹具） |
-| `0.2.0-rc.2` | 支持 | 支持 | 支持³ | 主测试套件 + RC2 宿主夹具 + client bundle 门禁 + GUI 契约门禁 |
-| `0.2.1-rc.2` | 支持 | 支持 | 支持³ | 主测试套件 + RC2 宿主夹具 + client bundle 门禁 + GUI 契约门禁 |
+| `0.1.7-rc.2` | 支持 | 支持 | 不适用² | 兼容 peer 区间与 `0.1.7` 宿主审计基线 |
+| `0.2.0-rc.2` | 支持 | 支持 | 支持³ | GUI `0.22.4` 推荐基线 + GUI 契约门禁 |
+| `0.2.1-rc.2` | 支持 | 支持 | 支持³ | `pnpm run test:rc2`（隔离宿主夹具）+ 宿主词表门禁 |
+| `0.2.2-rc.5` | 支持（`dsh-tui@0.20.2`） | 支持 | 支持³ | 主测试套件 + 全部发布门禁 + client bundle + GUI 契约门禁 |
+| `0.2.3-alpha.4+` | 前瞻兼容⁴ | 前瞻兼容⁴ | 前瞻兼容⁴ | peer 覆盖 `^0.2.3-alpha.1` + 前瞻兼容门禁 |
 
 ¹ 为兼容性维护，由隔离夹具 / 形状断言覆盖；主开发树不再针对该线编译。
 ² 桌面 GUI 使用 0.2.x 内核线，`0.1.7-rc.2` 不是 GUI 目标。
-³ 桌面 GUI 复用 Web 客户端入口。GUI `0.22.4` 推荐 DSH `0.2.0-rc.2`，该版本在 peer 范围内。已验证的契约、证据与剩余限制见 `docs/gui-compatibility.md`。
+³ 桌面 GUI 复用 Web 客户端入口。`deepseek-harness-desktop@0.22.4` 推荐 DSH `0.2.0-rc.2`，该版本在 peer 范围内。已验证的契约、证据与剩余限制见 `docs/gui-compatibility.md`。
+⁴ `0.2.3-alpha.4` 将 `appendPluginRecord`/`pluginRecordOf` 拆入 `@deepseek-ai/dsh-session-store`，并将 React（`@deepseek-ai/dsh-client-ui-react` 中的 `^19.3.1`）与 `@deepseek-ai/dsh-client-ui-slots` 提升为 `immediately: true` web boot row；本包唯一的 `require('react/jsx-runtime')`、peer 区间与验证门禁已同时覆盖两条线。
 
 说明：
 
-- **TUI** 需要 `dsh-tui` 版本的 DSH 适配器支持同一条宿主线。当前 `dsh-tui` 线以 `0.2.x` 为主目标，自行维护活动行 / 投影消费，并以 `publish: false` 挂载本包。只有宿主组合了 `tuiPrompt` 时，插件才注册 `${activity}` prompt 值；当前 DSH 线不组合该服务。
-- **Web UI** 需要 `0.1.7-rc.2`、`0.2.0-rc.2` 或 `0.2.1-rc.2` 客户端编队。浏览器 bundle 按 RC2 shell 的种子表构建（`react`、`react/jsx-runtime`、`react-dom`、`@deepseek-ai/cordis`、`zod`、`@tanstack/react-virtual`、`@deepseek-ai/dsh-client-store`、`-ui-slots`、`-ui-primitives`、`-ui-dockkit`）；`0.1.7-rc.2` shell 是它的子集，也能解析 bundle 唯一的 value import：`react/jsx-runtime`。
-- **桌面 GUI** 复用 Web 入口：`platform: "web"`、同一个 dock 座位、同一份投影。插件运行在内核 Web 客户端里（当前线是 React 18.3.1），不在 GUI 宿主的 React 树中；peer 范围同时覆盖 18 / 19，避免 React 19 宿主把第二份 React 副本带进 bundle。GUI 必须提供 `react/jsx-runtime` 种子并组合上文三个 boot row。运行 `pnpm run verify:gui` 检查 GUI 契约（GUI 检出不存在时该门禁会跳过）。
+- **TUI** 需要 `dsh-tui` 版本的 DSH 适配器支持同一条宿主线。`dsh-tui@0.20.2` 以 DSH `0.2.2-rc.5` 为主验证目标，自行维护活动行 / 投影消费，并以 `publish: false` 挂载本包。只有宿主组合了 `tuiPrompt` 时，插件才注册 `${activity}` prompt 值；当前 DSH 线不组合该服务。
+- **Web UI** 支持 `0.1.7-rc.2` 与 `0.2.x`（`0.2.0-rc.2` 至 `0.2.2-rc.5`，前瞻兼容 `0.2.3-alpha.4+`）客户端编队。在 `0.2.0–0.2.2` 上，浏览器 bundle 按 shell 的种子表构建（`react`、`react/jsx-runtime`、`react-dom`、`@deepseek-ai/cordis`、`zod`、`@tanstack/react-virtual`、`@deepseek-ai/dsh-client-store`、`-ui-slots`、`-ui-primitives`、`-ui-dockkit`）；在 `0.2.3-alpha.4+` 上，bundle 唯一的运行时导入（`react/jsx-runtime`）由 `@deepseek-ai/dsh-client-ui-react` 提供。
+- **桌面 GUI** 复用 Web 入口：`platform: "web"`、同一个 dock 座位、同一份投影。peer 范围覆盖 React 19；在 `0.2.0–0.2.2` 上插件运行在内核 Web 客户端里（React 18.3.1），不在 GUI 宿主的 React 19 树中。运行 `pnpm run verify:gui` 检查 GUI 契约（插件自检始终执行；GUI 检出不存在时跳过 GUI 侧检查）。
 - **旧日志消费者**（例如重放会话日志的终端 UI）可在任一支持的宿主线上设置 `publish: true`。在 `0.2.x` 上是 ignorable 插件记录；在旧线是 legacy `activity/status` 事件，由注册垫片兜底。
 - **HUD 可用性**取决于宿主组合与日志：`request/context`、`todo/write`、`goal/change`、`plan/mode`、`team/*`、`subagent/catalog` 在 `0.1.2-alpha.2` 线已存在；`job/*` 与 `agent/inbox/spliced` 在 `0.1.7+` 线出现（`0.1.2-alpha.2` 没有）。缺失的信号不渲染徽章，也绝不猜值。
 
@@ -342,17 +350,18 @@ pnpm install --frozen-lockfile
 pnpm run build              # host tsc + client tsc，产物进 lib/types/
 pnpm run build:client       # 浏览器 bundle，产物 lib/client.js
 pnpm test                   # 单元 + Host 集成测试（vitest）
-pnpm run verify:deps        # manifest 依赖门禁
-pnpm run verify:lockfiles   # lockfile 一致性门禁
+pnpm run verify:deps        # manifest 依赖与 optional peer 门禁
+pnpm run verify:lockfiles   # lockfile 一致性门禁（含 peerDependenciesMeta）
 pnpm run verify:host-vocabulary
+pnpm run verify:registration # split-tree 校验器注册门禁
 pnpm run verify:client-bundle
-pnpm run verify:gui         # 桌面 GUI 契约（GUI 检出不存在时跳过）
+pnpm run verify:gui         # 桌面 GUI 契约（插件自检始终执行）
 pnpm run prepublishOnly     # 全部发布门禁
 pnpm run test:alpha2        # 隔离的 0.1.2-alpha.2 宿主夹具
 pnpm run test:rc2           # 隔离的 0.2.1-rc.2 宿主夹具
 ```
 
-主开发图钉在 DSH `0.2.1-rc.2`（Cordis 4.0.5）。`test:alpha2` 与 `test:rc2` 各自携带独立锁文件与已发布宿主图，互斥的 peer 集合不会混装。父包重建后必须重装夹具（`pnpm run test:rc2` 已包含两步）。
+主开发图钉在 DSH `0.2.2-rc.5`（Cordis 4.1.0、Schemastery 3.19.0；冻结包 `@deepseek-ai/dsh-invariants@0.2.0-rc.2`）。`test:alpha2` 与 `test:rc2` 各自携带独立锁文件与已发布宿主图，互斥的 peer 集合不会混装。父包重建后必须重装夹具（`pnpm run test:rc2` 已包含两步）。
 
 客户端 bundle 是闭包工厂产物，经 `window.__ModuleLoader__.load({ id, factory })` 加载。无浏览器即可校验：loader 契约、模块说明符相对 RC2 种子表的纯度、声明的客户端行，以及 dock 注册与渲染分支。
 
@@ -364,7 +373,7 @@ pnpm run test:rc2           # 隔离的 0.2.1-rc.2 宿主夹具
 
 **工具数一直是 0，状态行卡在第一个工具上。** 这是 `0.1.7-rc.2` 之前的 `tool/result` 关联断裂。升级到当前发布版；修复后的代码从 `message.source.callId` / `message.toolCallId` 读取 call id，从 `message.isError` 读取失败标记。
 
-**开启 `publish` 后会话无法 resume。** 在 DSH `0.2.0-rc.2` / `0.2.1-rc.2` 上，发布的快照是 ignorable 插件记录，不会阻塞 resume。旧走廊会尝试把所有可达的 `dsh-session` 副本都注册上 legacy 类型；若读取方解析到插件无法触达的副本，请关闭 `publish`。第一方界面不需要它。
+**开启 `publish` 后会话无法 resume。** 在 DSH `0.2.x`（`0.2.0-rc.2` 至 `0.2.2-rc.5` 及 `0.2.3-alpha`）上，发布的快照是 ignorable 插件记录，不会阻塞 resume。旧走廊会尝试把所有可达的 `dsh-session` 副本都注册上 legacy 类型；若读取方解析到插件无法触达的副本，请关闭 `publish`。第一方界面不需要它。
 
 **不变量伴生插件没有运行。** bundle patch 只挂载 `working-activity` 行。请在 profile 用户层显式插入注册表与伴生行：
 

@@ -8,10 +8,10 @@
  * Compared per dependency field (dependencies / optionalDependencies /
  * devDependencies): the exact name→range map in package.json, in
  * package-lock.json's packages[""] block, and in pnpm-lock.yaml's
- * importers["."] specifiers. peerDependencies are compared between
- * package.json and package-lock.json only (pnpm records the local rc baseline
- * through devDependency mirrors, while broader compatibility ranges remain
- * package metadata).
+ * importers["."] specifiers. peerDependencies and peerDependenciesMeta are
+ * compared between package.json and package-lock.json only (pnpm records the
+ * local baseline through devDependency mirrors, while broader compatibility
+ * ranges and optionality metadata remain package metadata).
  *
  * The package keeps broad Host peer ranges while this root development graph
  * stays on the rc baseline. Assert that neither npm nor pnpm silently mixes
@@ -24,7 +24,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 
 const RUNTIME_FIELDS = ['dependencies', 'optionalDependencies', 'devDependencies']
-const ALL_FIELDS = [...RUNTIME_FIELDS, 'peerDependencies']
+const ALL_FIELDS = [...RUNTIME_FIELDS, 'peerDependencies', 'peerDependenciesMeta']
 
 const root = new URL('../', import.meta.url)
 const manifest = JSON.parse(await readFile(new URL('package.json', root), 'utf8'))
@@ -80,7 +80,6 @@ function parsePnpmImporters(text) {
 
 const { fields: pnpmFields, resolved: pnpmResolved } = parsePnpmImporters(pnpmLock)
 
-const failures = []
 for (const field of ALL_FIELDS) {
   const declared = manifest[field] ?? {}
   const npmRecorded = npmRoot[field] ?? {}
@@ -98,7 +97,7 @@ for (const field of ALL_FIELDS) {
 
 const npmPackages = npmLock.packages ?? {}
 const hostBaseline = npmPackages['node_modules/@deepseek-ai/dsh-agent-loop']?.version
-/** Host peers whose RC2 release line skipped 0.2.1-rc.2; value is the allowed mirror. */
+/** Host peers whose release line stayed frozen below the current baseline; value is the allowed mirror. */
 const HOST_VERSION_SKEW = new Map([
   ['@deepseek-ai/dsh-invariants', '0.2.0-rc.2'],
 ])
@@ -133,4 +132,4 @@ for (const name of [
   )
 }
 
-console.log(`verify-lockfiles: OK (npm + pnpm declarations agree; Host baseline ${hostBaseline})`)
+console.log(`verify-lockfiles: OK (npm + pnpm declarations and peerDependenciesMeta agree; Host baseline ${hostBaseline})`)

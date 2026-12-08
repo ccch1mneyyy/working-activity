@@ -48,11 +48,11 @@ const BUNDLE_ID = 'dsh-working-activity'
 const SLOT_KEY = 'conversation.input.dock'
 const PROJECTION_KEY = 'workingActivity'
 
-// --- 1. The RC2 seed table the bundle is allowed to require ----------------
-// Source: @deepseek-ai/dsh-web-frontend@0.2.1-rc.2,
-// dist/assets/index-CN7NIWNw.js:190 — `function SZ(){return{...}}`, the web
-// shell's static module table. This copy is the independent oracle: the build
-// table must agree with it and every emitted specifier must land in it.
+// --- 1. The 0.2.x seed table the bundle is allowed to require --------------
+// Source: @deepseek-ai/dsh-web-frontend@0.2.1-rc.2 / 0.2.2-rc.5,
+// dist/assets/index-*.js — `function …(){return{...}}`, the web shell's static
+// module table. This copy is the independent oracle: the build table must agree
+// with it and every emitted specifier must land in it.
 const RC2_SEED_MODULES = [
   'react',
   'react/jsx-runtime',
@@ -120,9 +120,11 @@ for (const row of BOOT_ROWS) {
 }
 const slotsManifestPath = packageRequire.resolve('@deepseek-ai/dsh-client-ui-slots/package.json')
 const slotsManifest = JSON.parse(await readFile(slotsManifestPath, 'utf8'))
-assert.equal(
-  slotsManifest.dsh?.client, undefined,
-  'dsh-client-ui-slots now declares dsh.client — re-check whether it became a boot row before injecting it',
+const slotsClient = slotsManifest.dsh?.client
+assert.ok(
+  slotsClient === undefined || (slotsClient.platform === 'web' && slotsClient.immediately === true),
+  'dsh-client-ui-slots has an unexpected dsh.client shape — expected seed-only (0.2.0–0.2.2) '
+  + 'or an immediately: true web boot row (0.2.3-alpha.4+); re-check before adding to dsh.client.inject',
 )
 
 // --- 3. The built bundle --------------------------------------------------
@@ -278,7 +280,7 @@ assert.deepEqual(
   `the component must read the "${PROJECTION_KEY}" projection key and nothing else`,
 )
 
-const live = {
+const liveZh = {
   phase: 'tool',
   line: '跑个命令 npm test · 12s',
   toolCount: 2,
@@ -288,21 +290,37 @@ const live = {
   updatedAt: 2,
   lang: 'zh',
 }
-const element = readWith(live)
+const element = readWith(liveZh)
 assert.ok(element !== null && typeof element === 'object', 'a live value must render an element')
 assert.equal(element.type, 'div', 'the row must stay a single div')
 assert.equal(element.props['data-activity-phase'], 'tool', 'the phase must drive the CSS hook')
+if ('role' in element.props) {
+  assert.equal(element.props.role, 'status', 'when role is set on the row it must be "status"')
+}
 assert.equal(typeof element.props.className, 'string', 'the row must carry its CSS-module class')
 const children = element.props.children
 assert.ok(Array.isArray(children), 'the row must render its marker, text, and badge as children')
 assert.equal(children[0]?.type, 'span', 'the first child must be the phase marker')
 assert.equal(children[0]?.props['aria-hidden'], 'true', 'the marker must stay hidden from assistive tech')
-assert.equal(children[1]?.props.children, live.line, "the second child must render the host's line verbatim")
+assert.equal(children[1]?.props.children, liveZh.line, "the second child must render the host's line verbatim")
 assert.equal(children[2]?.props.children, 2, 'a positive tool count must render the badge')
-assert.equal(children[2]?.props.title, '2 tools this turn', 'the badge must keep its tooltip copy')
+const zhTitle = children[2]?.props.title
+assert.ok(
+  zhTitle === '本回合 2 个工具' || zhTitle === '2 tools this turn',
+  `unexpected Chinese tool badge tooltip: ${JSON.stringify(zhTitle)}`,
+)
 
-const quiet = readWith({ ...live, toolCount: 0 })
-assert.equal(quiet.props.children[2], false, 'a zero tool count must not render the badge')
+// English badge tooltip contract (singular + plural)
+const liveEn = { ...liveZh, line: 'Running npm test · 12s', lang: 'en' }
+const enEl = readWith(liveEn)
+assert.equal(enEl?.props.children[2]?.props.title, '2 tools this turn', 'English plural badge tooltip must stay "2 tools this turn"')
+if (zhTitle === '本回合 2 个工具') {
+  const enSingle = readWith({ ...liveEn, toolCount: 1 })
+  assert.equal(enSingle?.props.children[2]?.props.title, '1 tool this turn', 'English singular badge tooltip must be "1 tool this turn"')
+}
+
+const quiet = readWith({ ...liveZh, toolCount: 0 })
+assert.ok(!quiet.props.children[2], 'a zero tool count must not render the badge')
 
 console.log(
   `verify-client-bundle: OK (platform ${clientDeclaration.platform}; inject ${clientDeclaration.inject.join(', ')}; `

@@ -140,54 +140,119 @@ function loadSemver(bases) {
   return null
 }
 
-/** Extract the frozen `PLATFORM_MODULES` object from a built web-frontend asset. */
-function extractSeedTable(assets) {
-  const marker = /return\s*\{\s*react\s*:/
-  for (const asset of assets) {
-    const found = marker.exec(asset.text)
-    if (found === null) continue
-    const braceStart = asset.text.indexOf('{', found.index)
-    if (braceStart < 0) continue
-    let depth = 0
-    let quote = null
-    let braceEnd = -1
-    for (let index = braceStart; index < asset.text.length; index += 1) {
-      const char = asset.text[index]
-      if (quote !== null) {
-        if (char === '\\') {
-          index += 1
-        }
-        else if (char === quote) {
-          quote = null
-        }
-        continue
+/** Extract an object literal's property keys starting at `braceStart`. */
+function extractObjectKeys(text, braceStart) {
+  if (braceStart < 0) return null
+  let depth = 0
+  let quote = null
+  let braceEnd = -1
+  for (let index = braceStart; index < text.length; index += 1) {
+    const char = text[index]
+    if (quote !== null) {
+      if (char === '\\') {
+        index += 1
       }
-      if (char === '"' || char === '\'' || char === '`') {
-        quote = char
-        continue
+      else if (char === quote) {
+        quote = null
       }
-      if (char === '{') {
-        depth += 1
+      continue
+    }
+    if (char === '"' || char === '\'' || char === '`') {
+      quote = char
+      continue
+    }
+    if (char === '{') {
+      depth += 1
+    }
+    else if (char === '}') {
+      depth -= 1
+      if (depth === 0) {
+        braceEnd = index
+        break
       }
-      else if (char === '}') {
-        depth -= 1
-        if (depth === 0) {
-          braceEnd = index
-          break
+    }
+  }
+  if (braceEnd < 0) return null
+  const inner = text.slice(braceStart + 1, braceEnd)
+  return [...inner.matchAll(/(?:^|,)\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z_$][\w$.-]*))\s*:/g)]
+    .map(match => match[1] ?? match[2] ?? match[3])
+}
+
+/**
+ * Extract the frozen `PLATFORM_MODULES` object from a built web-frontend asset,
+ * plus any `immediately: true` web boot rows (0.2.3-alpha.4+ moved React into
+ * `@deepseek-ai/dsh-client-ui-react` and promoted `ui-slots` / `ui-primitives`
+ * / `ui-dockkit` to immediately-loaded web boot rows).
+ */
+function extractSeedTable(assets, coreRoot = null) {
+  // 0.2.0–0.2.2 static table (`return { react: ... }`), or 0.2.3+ static subset
+  // (`return { "@deepseek-ai/cordis": ... }` / `return { '@deepseek-ai/cordis': ... }`).
+  const markers = [
+    /return\s*\{\s*react\s*:/,
+    /return\s*\{\s*(?:"@deepseek-ai\/cordis"|'@deepseek-ai\/cordis')\s*:/,
+  ]
+  let base = null
+  for (const marker of markers) {
+    for (const asset of assets) {
+      const found = marker.exec(asset.text)
+      if (found === null) continue
+      const keys = extractObjectKeys(asset.text, asset.text.indexOf('{', found.index))
+      if (keys === null) continue
+      base = { keys, file: asset.file, snippet: asset.text.slice(found.index, found.index + 48) }
+      break
+    }
+    if (base !== null) break
+  }
+
+  // 0.2.3-alpha.4+ boot-row providers (`dsh-client-ui-react`, `immediately: true` rows).
+  const bootKeys = new Set()
+  let bootEvidenceFile = null
+  if (coreRoot !== null) {
+    const reactRowDir = corePackageDir(coreRoot, 'dsh-client-ui-react')
+    if (reactRowDir !== null) {
+      const reactManifest = readJson(join(reactRowDir, 'package.json'))
+      if (reactManifest?.dsh?.client?.platform === 'web') {
+        bootEvidenceFile = join(reactRowDir, 'package.json')
+        for (const key of ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client']) bootKeys.add(key)
+        for (const extra of reactManifest.dsh.client.provides ?? []) {
+          if (typeof extra === 'string') bootKeys.add(extra)
         }
       }
     }
-    if (braceEnd < 0) continue
-    const inner = asset.text.slice(braceStart + 1, braceEnd)
-    const keys = [...inner.matchAll(/(?:^|,)\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z_$][\w$.-]*))\s*:/g)]
-      .map(match => match[1] ?? match[2] ?? match[3])
-    return { keys, file: asset.file, snippet: asset.text.slice(found.index, found.index + 48) }
+    const scopeDir = join(coreRoot, 'node_modules/@deepseek-ai')
+    if (isDir(scopeDir)) {
+      for (const entry of readdirSync(scopeDir).sort()) {
+        const pkgDir = join(scopeDir, entry)
+        const manifest = readJson(join(pkgDir, 'package.json'))
+        if (manifest?.dsh?.client?.platform === 'web' && manifest?.dsh?.client?.immediately === true) {
+          bootEvidenceFile ??= join(pkgDir, 'package.json')
+          if (typeof manifest.name === 'string') bootKeys.add(manifest.name)
+          for (const extra of manifest.dsh.client.provides ?? []) {
+            if (typeof extra === 'string') bootKeys.add(extra)
+          }
+        }
+      }
+    }
   }
-  return null
+
+  if (base === null && bootKeys.size === 0) return null
+  const merged = [...new Set([...(base?.keys ?? []), ...bootKeys])]
+  if (base !== null) {
+    return {
+      keys: merged,
+      file: base.file,
+      snippet: bootKeys.size > 0 ? `${base.snippet} (+ ${bootKeys.size} immediate boot-row exports)` : base.snippet,
+    }
+  }
+  return {
+    keys: merged,
+    file: bootEvidenceFile,
+    snippet: `immediately web boot rows (${merged.length} modules)`,
+  }
 }
 
-/** Read the React version string carried by the same minified bundle as the seed table. */
-function extractReactVersion(assets) {
+/** Read the React version string carried by the frontend assets or 0.2.3+ dsh-client-ui-react row. */
+function extractReactVersion(assets, coreRoot = null) {
   const counts = new Map()
   for (const asset of assets) {
     for (const match of asset.text.matchAll(/version:"((?:18|19)\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)"/g)) {
@@ -195,7 +260,27 @@ function extractReactVersion(assets) {
     }
   }
   const ranked = [...counts.entries()].sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
-  return ranked[0]?.[0] ?? null
+  if (ranked[0]?.[0] !== undefined) return ranked[0][0]
+  if (coreRoot !== null) {
+    const reactRowDir = corePackageDir(coreRoot, 'dsh-client-ui-react')
+    if (reactRowDir !== null) {
+      const libDir = join(reactRowDir, 'lib')
+      if (isDir(libDir)) {
+        for (const file of readdirSync(libDir).filter(f => f.endsWith('.js')).sort()) {
+          const text = readText(join(libDir, file)) ?? ''
+          const match = /version:\s*["']((?:18|19)\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)["']/.exec(text)
+          if (match !== null) return match[1]
+        }
+      }
+      const manifest = readJson(join(reactRowDir, 'package.json'))
+      const declared = manifest?.dependencies?.react ?? manifest?.peerDependencies?.react
+      if (typeof declared === 'string') {
+        const ver = /(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/.exec(declared)?.[1]
+        if (ver !== undefined) return ver
+      }
+    }
+  }
+  return null
 }
 
 function lineOf(text, index) {
@@ -266,8 +351,8 @@ function inspectCore(coreRoot) {
   return {
     root: coreRoot,
     version: String(pkg.version),
-    seed: extractSeedTable(assets),
-    reactVersion: extractReactVersion(assets),
+    seed: extractSeedTable(assets, coreRoot),
+    reactVersion: extractReactVersion(assets, coreRoot),
     conversationDir,
     sessionDir,
     webAppDir,
@@ -628,17 +713,43 @@ function discoverCoreRoots() {
   if (explicit.length > 0) return uniqueRealPaths(explicit)
 
   const candidates = []
-  const active = join(homedir(), '.dsh-runtime/npm/lib/node_modules/@deepseek-ai/dsh')
-  if (isDir(active)) candidates.push(active)
-  const backups = join(homedir(), '.dsh-runtime/backups')
+  const home = homedir()
+  const addIfCore = (candidate) => {
+    if (!candidate || !isDir(candidate)) return
+    const candidatePkg = readJson(join(candidate, 'package.json'))
+    if (candidatePkg !== null && candidatePkg.name === '@deepseek-ai/dsh') candidates.push(candidate)
+  }
+
+  // ~/.dsh-runtime active install + backups (macOS/Linux/desktop)
+  addIfCore(join(home, '.dsh-runtime/npm/lib/node_modules/@deepseek-ai/dsh'))
+  addIfCore(join(home, '.dsh-runtime/npm/node_modules/@deepseek-ai/dsh'))
+  const backups = join(home, '.dsh-runtime/backups')
   if (isDir(backups)) {
     for (const name of readdirSync(backups).sort()) {
-      const candidate = join(backups, name)
-      if (!isDir(candidate)) continue
-      const candidatePkg = readJson(join(candidate, 'package.json'))
-      if (candidatePkg !== null && candidatePkg.name === '@deepseek-ai/dsh') candidates.push(candidate)
+      addIfCore(join(backups, name))
     }
   }
+
+  // User-local npm prefix (~/.local/npm) and Windows global npm (%APPDATA%\npm)
+  addIfCore(join(home, '.local/npm/lib/node_modules/@deepseek-ai/dsh'))
+  addIfCore(join(home, '.local/npm/node_modules/@deepseek-ai/dsh'))
+  if (process.env.APPDATA) {
+    addIfCore(join(process.env.APPDATA, 'npm/node_modules/@deepseek-ai/dsh'))
+  }
+
+  // Desktop-managed runtimes (~/.dsh/dsh-runtimes/*)
+  const runtimesDir = join(home, '.dsh/dsh-runtimes')
+  if (isDir(runtimesDir)) {
+    for (const name of readdirSync(runtimesDir).sort()) {
+      const entry = join(runtimesDir, name)
+      if (!isDir(entry)) continue
+      addIfCore(entry)
+      addIfCore(join(entry, 'node_modules/@deepseek-ai/dsh'))
+      addIfCore(join(entry, 'npm/lib/node_modules/@deepseek-ai/dsh'))
+      addIfCore(join(entry, 'npm/node_modules/@deepseek-ai/dsh'))
+    }
+  }
+
   return uniqueRealPaths(candidates)
 }
 

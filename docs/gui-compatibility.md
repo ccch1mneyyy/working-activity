@@ -1,10 +1,10 @@
 # GUI 兼容性核查：deepseek-harness-desktop（Tauri）
 
-> 核查对象：`/home/arch/deepseek-harness-desktop`（`deepseek-harness-desktop@0.22.4`，checkout `4041db5c`，2026-10-09）
-> 插件：`dsh-working-activity@0.7.0`（2026-10-19 工作树，RC2 适配后的声明与 bundle）
+> 核查对象：`<dsh-gui-repo>`（`deepseek-harness-desktop@0.22.4`，checkout `4041db5c`）
+> 插件：`dsh-working-activity@0.7.0`（主开发基线已升级至 DSH `0.2.2-rc.5`，全部 12 项框架 peer 在 `peerDependenciesMeta` 标为 `optional: true`）
 > 静态核查脚本：`packages/activity/working-activity/scripts/verify-gui-contract.mjs`
 > 结论：**客户端 bundle 不需要 GUI 专用适配代码**。GUI 的聊天面就是官方 DSH Web 客户端（iframe），与本包已适配的 WebUI 共用同一个 `dsh-client-modules` 冻结模块表和同一套 `dsh.client` 装配链；`platform: "web"`、seed externals、React peer、CSS Modules 注入、`conversation.input.dock` 均通过。
-> 运行时声明门禁也已通过：当前 peer 区间在 `includePrerelease` 语义下覆盖 GUI 0.22.4 推荐内核 `0.2.0-rc.2`、本机活动内核 `0.2.1-rc.2` 与旧线 `0.1.7-rc.2`（§4/§6.1）。剩余风险是 GUI 未来换到 peer 区间之外的新内核线时，内核会静默跳过本插件——发布前用脚本 `--strict-baseline` 复跑即可捕获。
+> 运行时声明门禁也已通过：当前 peer 区间同时满足标准 pnpm/npm 语义与内核 `includePrerelease` 语义，覆盖 GUI 0.22.4 推荐内核 `0.2.0-rc.2`、已验证内核 `0.2.1-rc.2` / `0.2.2-rc.5`（含 `dsh-tui@0.20.2` 验证基线）、前瞻线 `0.2.3-alpha.4` 与旧线 `0.1.7-rc.2`（§4/§6.1）。剩余风险是 GUI 未来换到 peer 区间之外的新内核线（`0.3.x`）时，内核会静默跳过本插件——发布前用脚本 `--strict-baseline` 复跑即可捕获。
 
 ---
 
@@ -16,9 +16,9 @@
 | GUI 推荐 DSH 内核 | `0.2.0-rc.2`（最低声明 `0.1.5-rc.1`） | `deepseek-harness-desktop/src-tauri/resources/manifest.jsonc:4-5`；README 基线表 `README.md:124` / `README.en.md:125` |
 | GUI dev catalog（DSH 客户端线） | `@deepseek-ai/dsh-client-*` = `0.2.1-alpha.1` | `deepseek-harness-desktop/pnpm-workspace.yaml:135-160`（如 `:149` conversation、`:152` renderer） |
 | GUI 宿主应用 React | `^19.2.8`（仅外层 Tauri UI） | `deepseek-harness-desktop/pnpm-workspace.yaml:182`；根依赖 `package.json:45` |
-| 内嵌 Web 客户端 React | **18.3.1** | 内核 `dsh-web-frontend` 产物内的 `version:"18.3.1"`（见 §3.3） |
-| 本机可核对内核 A | `@deepseek-ai/dsh@0.2.1-rc.2`（`~/.dsh-runtime` 活动内核） | `~/.dsh-runtime/npm/lib/node_modules/@deepseek-ai/dsh/package.json:4` |
-| 本机可核对内核 B | `@deepseek-ai/dsh@0.2.0-rc.2`（备份） | `~/.dsh-runtime/backups/dsh-0.2.0-rc.2/package.json:4` |
+| 内嵌 Web 客户端 React | **18.3.1**（`0.2.0–0.2.2`）；`0.2.3-alpha.4+` 迁移至独立 boot row `dsh-client-ui-react`（React `^19.3.1`） | 内核 `dsh-web-frontend` 产物内的 `version:"18.3.1"`（见 §3.3） |
+| 主开发 / TUI 验证基线 | `@deepseek-ai/dsh@0.2.2-rc.5`（Cordis `4.1.0`、Schemastery `3.19.0`；`dsh-tui@0.20.2` 验证目标） | `packages/activity/working-activity/package.json` |
+| 本地常见内核发现路径 | `~/.dsh-runtime/npm/(lib/)node_modules/@deepseek-ai/dsh`、`~/.dsh-runtime/backups/*`、`~/.local/npm/(lib/)node_modules/@deepseek-ai/dsh`、`%APPDATA%\npm\node_modules\@deepseek-ai\dsh`、`~/.dsh/dsh-runtimes/*` | `scripts/verify-gui-contract.mjs` `discoverCoreRoots()` |
 | 插件版本 | `dsh-working-activity@0.7.0` | `packages/activity/working-activity/package.json:4` |
 
 > GUI 的 catalog `0.2.1-alpha.1` 只用于 GUI 插件仓库的 typecheck/构建；GUI 运行时用的是用户机器上按资源清单下载的 DSH 内核，二者不要混为一谈。
@@ -68,8 +68,10 @@ working-activity 的 client bundle 实际只 `require("react/jsx-runtime")`（`l
 
 | 内核 | 模块表成员（节选自 `dsh-web-frontend/dist/assets`） | 证据 |
 | --- | --- | --- |
-| 0.2.1-rc.2 | `react`、`react/jsx-runtime`、`react-dom`、`react-dom/client`、`@deepseek-ai/cordis`、`zod`、`@tanstack/react-virtual`、`dsh-client-store`、`dsh-client-ui-slots`、`dsh-client-ui-primitives`、`dsh-client-ui-dockkit` | `index-CN7NIWNw.js`，`function SZ(){return{react:...}}` |
-| 0.2.0-rc.2 | 同上，去掉 `zod` / `@tanstack/react-virtual` 两项 | `index-5SrrfWpU.js`，`function rM(){return{react:...}}` |
+| `0.2.2-rc.5` | 与 `0.2.1-rc.2` 完全相同的 11 词表（`react`、`react/jsx-runtime`、`react-dom`、`react-dom/client`、`@deepseek-ai/cordis`、`zod`、`@tanstack/react-virtual`、`dsh-client-store`、`dsh-client-ui-slots`、`dsh-client-ui-primitives`、`dsh-client-ui-dockkit`） | `dsh-web-frontend@0.2.2-rc.5` `dist/assets/index-*.js` |
+| `0.2.1-rc.2` | 同上 11 词表 | `index-CN7NIWNw.js`，`function SZ(){return{react:...}}` |
+| `0.2.0-rc.2` | 同上，去掉 `zod` / `@tanstack/react-virtual` 两项 | `index-5SrrfWpU.js`，`function rM(){return{react:...}}` |
+| `0.2.3-alpha.4+`（前瞻） | React（`^19.3.1`）拆出至可替换的 `immediately: true` boot row `@deepseek-ai/dsh-client-ui-react`；`dsh-client-ui-slots` / `ui-primitives` / `ui-dockkit` 升为 `immediately: true` web boot row | `verify-client-bundle.mjs` 与 `verify-gui-contract.mjs` 均已做前瞻兼容 |
 
 - 构建侧的 external 表已与 RC2 模块表对齐：`packages/activity/working-activity/tsdown.config.ts:27-46`。
 - 0.1.x 的 `dsh-client-web-react`、`dsh-client-ui-attachment`、`dsh-client-schema-form` 已从 0.2.x 模块表消失；当前配置已移除它们（`tsdown.config.ts:27-33` 的注释记录了这次漂移）。
@@ -110,8 +112,10 @@ working-activity 的 client bundle 实际只 `require("react/jsx-runtime")`（`l
 | GUI 使用的 DSH 内核 | client bundle 可加载（seed/React/dock） | 核心插件门禁 | 结论 |
 | --- | --- | --- | --- |
 | `0.2.0-rc.2`（GUI 0.22.4 推荐基线） | 通过（seed 含 `react/jsx-runtime`；React 18.3.1；dock 契约一致） | 通过（peer 含 `^0.2.0-rc.2`） | **可用**（GUI 默认基线） |
-| `0.2.1-rc.2`（本机活动内核） | 通过 | 通过（`includePrerelease` 语义下 `^0.2.0-rc.2` 覆盖） | **可用**（推荐验证目标） |
-| `0.2.1-alpha.1`（GUI dev catalog，不是运行时） | 不适用（GUI 不把 catalog 版本装进 profile） | 通过（声明层同样被 `^0.2.0-rc.2` 覆盖） | 仅供参考；不构成运行时支持声明 |
+| `0.2.1-rc.2`（RC2 兼容走廊） | 通过 | 通过（`^0.2.1-rc.1` 在标准 pnpm 与 `includePrerelease` 下均通过） | **可用**（`test:rc2` 隔离夹具验证） |
+| `0.2.2-rc.5`（当前主基线 / `dsh-tui@0.20.2` 验证基线） | 通过（与 `0.2.1-rc.2` 相同的 11 词表与 React 18.3.1） | 通过（`^0.2.2-rc.1` 在标准 pnpm 与 `includePrerelease` 下均通过） | **可用**（主开发与测试基线） |
+| `0.2.3-alpha.4`（前瞻 alpha 线） | 前瞻兼容（`dsh-client-ui-react` 提供 `react/jsx-runtime` 与 React `^19.3.1`；`ui-slots` 为 `immediately: true` boot row） | 通过（`^0.2.3-alpha.1`） | **前瞻兼容**（已覆盖于门禁脚本；仍需随正式版回归） |
+| `0.2.1-alpha.1`（GUI dev catalog，不是运行时） | 不适用（GUI 不把 catalog 版本装进 profile） | 通过（声明层在 `includePrerelease` 下被覆盖） | 仅供参考；不构成运行时支持声明 |
 | `0.1.7-rc.2`（旧 WebUI 线） | 未核对（本报告只核对 0.2.x 内核） | 通过（旧 peer 保留） | 声明上仍兼容；GUI 0.22.4 不使用该线，本报告未实测 |
 
 ## 5. 已验证项 vs 未验证项
@@ -139,16 +143,17 @@ working-activity 的 client bundle 实际只 `require("react/jsx-runtime")`（`l
 
 内核在装载 profile bundle 时逐个核对 `engines.dsh`；未声明时，**每个 `@deepseek-ai/dsh-*` peer 都必须匹配运行时内核版本**，预发布参与比较（`dsh-app-boot/lib/index.js:277-300,311-328`）。不匹配的 bundle 会被跳过（同文件 `:1025`；普通 Loader 行则被禁用，`:2327` 附近的 `prepareProfileEntries`）；表现是 dock 行完全不出现，且客户端 console 没有 module-table 报错。GUI 安装插件时先经核心 CLI `dsh plugin add`（`deepseek-harness-desktop/src-tauri/src/service/plugin/install/single.rs:140`），GUI 自己的预检也只读 DSH 家族 peer（`src-tauri/src/service/plugin/compat.rs:28,53-72,153-166`）。
 
-当前 `package.json` 的 RC2 peer 已统一为 `^0.1.7-rc.2 || ^0.2.0-rc.2`（`packages/activity/working-activity/package.json:86-98`）。脚本按内核的 `semver.satisfies(..., { includePrerelease: true })` 语义逐版本核对：
+当前 `package.json` 的 0.2.x 客户端与投影 peer 已统一为 `^0.1.7-rc.2 || ^0.2.0-rc.2 || ^0.2.1-rc.1 || ^0.2.2-rc.1 || ^0.2.3-alpha.1`（全部 12 项框架 peer 在 `peerDependenciesMeta` 标为 `optional: true`），在**标准 pnpm/npm 语义**和内核 **`includePrerelease: true` 语义**下均覆盖 `0.2.0-rc.2`、`0.2.1-rc.2`、`0.2.2-rc.5` 与 `0.2.3-alpha.4`：
 
 | 运行时版本 | 门禁 | 说明 |
 | --- | --- | --- |
-| `0.2.0-rc.2`（GUI 0.22.4 推荐基线） | 通过 | `--strict-baseline` 硬断言，当前通过 |
-| `0.2.1-rc.2`（本机活动内核） | 通过 | `^0.2.0-rc.2` 在含预发布语义下覆盖 |
-| `0.2.1-alpha.1`（GUI dev catalog） | 通过（声明层） | 只用于 GUI 仓库构建，不进入运行时 |
+| `0.2.0-rc.2`（GUI 0.22.4 推荐基线） | 通过 | `--strict-baseline` 硬断言通过 |
+| `0.2.1-rc.2`（RC2 兼容走廊） | 通过 | `^0.2.1-rc.1` 直接覆盖 |
+| `0.2.2-rc.5`（当前主基线 / `dsh-tui@0.20.2` 验证基线） | 通过 | `^0.2.2-rc.1` 直接覆盖 |
+| `0.2.3-alpha.4`（前瞻线） | 通过 | `^0.2.3-alpha.1` 直接覆盖 |
 | `0.1.7-rc.2`（旧 WebUI 线） | 通过 | 保留旧区间 |
 
-风险：只要 GUI 把推荐内核抬到 `^0.2.0-rc.2` 上界之外（`0.3.x` 或新的预发布线），或 peer 更新滞后于 GUI 基线，bundle 就会再次被静默跳过。发布前固定跑 `node scripts/verify-gui-contract.mjs --strict-baseline`；失败时按顺序选择：放宽 peer、显式声明 `engines.dsh`（覆盖 peer 判定）、或临时
+风险：只要 GUI 把推荐内核抬到 `0.3.x` 或新的预发布线，或 peer 更新滞后于 GUI 基线，bundle 就会再次被静默跳过。发布前固定跑 `node scripts/verify-gui-contract.mjs --strict-baseline`；失败时按顺序选择：放宽 peer、显式声明 `engines.dsh`（覆盖 peer 判定）、或临时
 `dsh plugin --profile tauri allow-version dsh-working-activity@0.7.0 --dsh-version <核心版本> --accept-risk`
 （逐版本豁免，不是长期方案）。
 

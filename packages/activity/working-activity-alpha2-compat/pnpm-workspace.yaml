@@ -3,6 +3,13 @@ allowBuilds:
   # koffi ships prebuilt binaries; its postinstall builds from source and is not
   # needed for the node-side fixture.
   koffi: false
+# This legacy corridor fixture intentionally verifies projection registration
+# against dsh-session-projection@0.1.2-alpha.2 while the package's Web/projection
+# peer range starts at ^0.1.7-rc.2. Keep strict peer checks active for all other
+# peers.
+peerDependencyRules:
+  allowedVersions:
+    'dsh-working-activity>@deepseek-ai/dsh-session-projection': '0.1.2-alpha.2'
 minimumReleaseAgeExclude:
   - '@deepseek-ai/cordis@4.0.2'
   - '@deepseek-ai/cordis-plugin-include@1.0.7'

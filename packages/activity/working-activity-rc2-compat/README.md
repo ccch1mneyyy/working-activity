@@ -13,7 +13,7 @@ Two pins are deliberate exceptions with no matching release:
   because the package declares them as peers even when the fixture does not
   mount them.
 
-It is isolated on both sides: it does not share the main package's older
+It is isolated on both sides: it does not share the main package's `0.2.2-rc.5`
 Host/Web development graph, and it is a separate tree from
 `../working-activity-alpha2-compat`, which stays pinned to the
 `0.1.2-alpha.2` corridor. The fixtures exist so every supported corridor can

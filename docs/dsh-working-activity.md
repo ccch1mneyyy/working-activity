@@ -5,19 +5,20 @@
 - 作者：chimney（[@ccch1mneyyy](https://github.com/ccch1mneyyy)）
 - 包名：`dsh-working-activity`
 - 许可证：BSD-3-Clause
-- 当前目标宿主线：DSH `0.2.x`（`0.2.0-rc.2` / `0.2.1-rc.2`）；向下兼容 `0.1.7-rc.2`、`0.1.2-alpha.2`、`0.1.0-rc.6`
+- 当前目标宿主线：DSH `0.2.x`（`0.2.0-rc.2` / `0.2.1-rc.2` / `0.2.2-rc.5`，前瞻兼容 `0.2.3-alpha`）；向下兼容 `0.1.7-rc.2`、`0.1.2-alpha.2`、`0.1.0-rc.6`
+- 框架依赖策略：全部 12 项 `@deepseek-ai/*` 与 `react` peer 均在 `peerDependenciesMeta` 标为 `optional: true`；除主入口外还导出 `./client`、`./config`、`./events`、`./frames`、`./invariant`、`./lang`、`./projection`、`./status`
 
 npm 包 README（功能、配置、契约的权威文本）：[英文](../packages/activity/working-activity/README.md) / [中文](../packages/activity/working-activity/README.zh.md)。
 
 ## 特性
 
 - **四相位状态行**：`waiting` / `thinking` / `tool` / `done`；思考文案轮换、长思考分档（30s / 1m / 5m）、深夜、周末、节假日、稀有彩蛋、工具连击、模型切换梗与失败文案。
-- **真实工具活动**：运行中的工具显示 `动词 + 参数细节 + 已耗时`；`tool/result` 按精确 call id 与 `tool/call` 配对；失败工具显示 `✗` 与失败文案。
+- **真实工具活动**：运行中的工具显示 `动词 + 参数细节 + 已耗时`；`tool/result` 按精确 call id 与 `tool/call` 配对；已结算的失败工具统一显示 `✗` 与失败文案（`minimal` 模式同样保留 `✗`）。
 - **收尾统计**：`turn/end` 后显示 `搞定 ✓ · N 工具 · 总Xm · 想Xs 干Ys`，并短暂钉住最后一个工具片段。
-- **模型自述**：`narrate: true` 时注入 `⏵` 约定，实时提取并展示；聊天正文是否隐藏该行由界面决定，日志保留。
-- **双语与特性开关**：`lang: auto | zh | en`；`mode: minimal` 或逐特性 `features` 开关。
+- **模型自述**：`narrate: true` 时注入 `⏵` 约定，实时提取并展示；设为 `false` 时既不注入提示词段，也不从模型输出提取 `⏵`；聊天正文是否隐藏该行由界面决定，日志保留。
+- **双语与特性开关**：`lang: auto | zh | en`；`mode: minimal` 或逐特性 `features` 开关；提供 `./lang` 子路径供 `dsh-tui` 与宿主同步语言覆盖和清缓存。
 - **任务级总用时**：`总` 跨用户插话累计。回合进行中用户的 next-turn 输入留在队列里，任务跨回合继续；回合结束且队列为空才结束任务。done 摘要的工具数、思考/干活耗时与 token 也按任务聚合。
-- **紧凑 HUD**：`ctx 62%`（阈值加 `⚠` / `⛔`）、`2/5 待办`、后台任务、子代理 / Agent Team、目标轮次、计划模式、排队输入；逐项 `features` 开关，宿主没有的信号直接省略。
+- **紧凑 HUD**：`ctx 62%`（阈值加 `⚠` / `⛔`）、`2/5 待办`、后台任务、子代理 / Agent Team（成员与 `teamTasks` 活跃任务，兼容 `0.2.2+` 毕业后的 `dsh-agent-team`）、目标轮次、计划模式、排队输入；逐项 `features` 开关，宿主没有的信号直接省略。
 - **两条出口**：`workingActivity` 会话投影（TUI / Web UI / GUI，不写日志）；可选的工作状态日志记录（`publish: true`，供日志重放型消费者；`0.2.x` 上是 ignorable 的 `plugin:working-activity/status` 记录，旧线降级为 legacy `activity/status` 事件）。
 
 ## 目录结构
@@ -78,7 +79,7 @@ dsh --profile <profile> --dump-config
 
 | 界面 | 传输 | 落点 |
 |---|---|---|
-| TUI（`dsh-tui`） | `workingActivity` 投影 | `dsh-tui` 的 profile 通过 `@deepseek-harness-tui/dsh-tui/working-activity` 挂载本包，固定 `publish: false`，在状态行渲染投影值；同时复用本包的 `./frames` 帧预设与 `./config` 解析器。 |
+| TUI（`dsh-tui`） | `workingActivity` 投影 | `dsh-tui`（如 `0.20.2`，以 `0.2.2-rc.5` 为主验证目标）通过 `@deepseek-harness-tui/dsh-tui/working-activity` 挂载本包，固定 `publish: false`，在状态行渲染投影值；同时复用本包的 `./frames`、`./config`、`./lang` 与 `./projection` 子路径。 |
 | Web UI | `workingActivity` 投影 | `conversation.input.dock` 上的 `WorkingLine` 条目（id `activity`，order `15`），经 session 标准 kit 的 `useProjection('workingActivity')` 读取。 |
 | 桌面 GUI | `workingActivity` 投影 | Tauri GUI 与 Web UI 共用 `platform: "web"` 客户端入口、dock 座位与投影读取；插件运行在内核 Web 客户端（React 18.3.1），peer 同时覆盖 React 18 / 19。 |
 
@@ -113,7 +114,7 @@ Web 端只有一段：客户端条目随 npm 包分发（`lib/client.js`）。We
 数据通道是 **session projection，不是会话日志**：node 半边把每个已提交事件折叠成 `workingActivity` 投影值，宿主把整个值（相位、`line`、工具数、时间戳）经 projection store 下发给客户端，浏览器用 `useProjection('workingActivity')` 读取。由此：
 
 - **不为 Web UI 写会话日志**：不需要 `publish: true`，不会因为本包让日志不可恢复。
-- **runtime 补丁已退役**：早期版本要求打过补丁的 `@deepseek-ai/dsh-client-runtime`（把 `activity/status` 事件搬到 `ConversationSnapshot.activity`）。该包冻结在 `0.1.1-rc.2` 且不在当前宿主线里；本包不再声明它，`ConversationSnapshot.activity` 的声明合并也已删除。投影是唯一通道。
+- **runtime 补丁已退役**：`patches/webui-working-activity.patch` 仅用于历史 DSH `0.1.0-rc.6`（对应已冻结在 `0.1.1-rc.2` 的 `@deepseek-ai/dsh-client-runtime` / `ConversationSnapshot.activity`）。DSH `0.2.x` 不需要该补丁；投影是唯一通道。
 - **耗时按事件刷新**：投影只在已提交事件折叠时变化；客户端用值里的 `phaseStartedAt` / `turnStartedAt` 本地重算。
 
 ### 桌面 GUI
@@ -128,18 +129,18 @@ Web 端只有一段：客户端条目随 npm 包分发（`lib/client.js`）。We
 |---|---|---|---|
 | `phrases` | `boolean` | `true` | 趣味文案池；`false` 渲染朴素功能标签 |
 | `publish` | `boolean` | `false` | 追加工作状态日志记录供日志重放型 UI 消费：`0.2.x` 上是 ignorable 的 `plugin:working-activity/status` 记录，旧线降级为 legacy `activity/status` 事件。第一方界面走投影，不需要它 |
-| `tickMs` | `number` | `500` | 状态渲染 tick 间隔（100–5000） |
+| `tickMs` | `number` | `500` | 状态渲染 tick 间隔（`100–5000`；设为 `0` 进入纯事件驱动模式，关闭周期定时器） |
 | `publishIntervalMs` | `number` | `2000` | 稳定行最小发布间隔（500–30000） |
 | `detailLimit` | `number` | `40` | 展示细节最大长度（路径 / 命令 / 模式，8–120） |
 | `customActions` | `object` | `{}` | 工具名 → 动作文案池（大小写不敏感） |
-| `narrate` | `boolean` | `true` | 注入 `⏵` 自述约定并实时展示 |
-| `lang` | `'auto' \| 'zh' \| 'en'` | `'auto'` | 文案语言；auto 依次读 `DSH_TUI_LANG`、`~/.dsh-tui/lang.json`、OS locale，最后回退 `zh` |
+| `narrate` | `boolean` | `true` | 注入 `⏵` 自述约定并实时展示；设为 `false` 时既不注入提示词，也不从输出中提取 `⏵` |
+| `lang` | `'auto' \| 'zh' \| 'en'` | `'auto'` | 文案语言；auto 依次读 `DSH_TUI_LANG`、`~/.dsh-tui/lang.json`、OS locale，最后回退默认语言 |
 | `frames` | `string` | `'moon8'` | 帧预设名（供 UI 消费者读取） |
 | `mode` | `'lively' \| 'minimal'` | `'lively'` | 花哨 / 极简 |
 | `features` | `object` | `{}` | 单特性开关，显式值覆盖 mode 默认 |
 | `customPhrases` | `string[]` | `[]` | 追加思考短语 |
 | `showTokPerSec` | `boolean` | `false` | 流式 `~tok/s` 估算 |
-| `workRemindAt` | `number` | `0` | 累计活跃 N 小时提醒休息（0–24，0 关闭） |
+| `workRemindAt` | `number` | `0` | 按跨回合累计活跃工作时长达到 N 小时提醒休息（0–24，不计空闲时间，0 关闭） |
 | `hud` | `boolean` | `true` | 紧凑 HUD 总开关；`false` 隐藏全部徽章 |
 | `contextWarnAt` | `number` | `80` | 上下文压力达到该百分比时加 `⚠` |
 | `contextDangerAt` | `number` | `95` | 达到该百分比时改用 `⛔` |
@@ -157,7 +158,7 @@ HUD 是状态行末尾的紧凑操作信息，不是第二个状态行。它从�
 | 待办 | `todo/write` whole-list snapshot | `2/5 待办` |
 | 后台任务 | `job/registered` / `job/settled`（0.1.7+） | `1 任务` |
 | 子代理 | `subagent/catalog` | `1 子代理` |
-| Agent Team | `team/member` / `team/task` | `1 团队`（优先于子代理徽章） |
+| Agent Team | `team/member` / `team/task` / `team/mode`（`0.2.2+` 同时识别 `subagent/catalog` 持续队友） | `1 团队` 与活跃 `teamTasks` 计数（优先于子代理徽章） |
 | 目标 | `goal/change` | `目标 2/10`，完成后隐藏 |
 | 计划模式 | `plan/mode` | `计划` |
 | 排队输入 | `agent/inbox/spliced`（0.1.7+） | `+2 排队` |
@@ -185,11 +186,11 @@ DSH `0.2.x` 的注册定义：
   stateVersion,                 // 持久化缓存失效版本
   init(header, inheritedEventCount),
   apply(state, event),          // 纯转换；无关事件返回同一引用
-  wire: { viewSchema, view },   // 客户端值的校验与渲染
+  wire: { viewSchema, view, summary: false },   // 校验、渲染，并在 0.2.2+ 排除冷侧边栏摘要折叠
 }
 ```
 
-同一个定义对象同时携带旧注册表拼写（顶层 `schema` / `viewSchema` / `view`、零参数 `init`），因此无需运行时版本探测即可注册到四条宿主走廊。宿主提供 `stateOf(session, key)` 时，插件用它叠加只在实时阶段存在的事实（当前 `⏵` 自述、首 token 时刻）；没有该接口的宿主回退到已结算消息携带的自述。
+同一个定义对象同时携带旧注册表拼写（顶层 `schema` / `viewSchema` / `view`、零参数 `init`），因此无需运行时版本探测即可注册到各条宿主走廊。在 DSH `0.2.2+` 上优先使用 `register()` 返回的 `ProjectionHandle.stateOf(session)`（避免已弃用的 `registry.stateOf(session, key)` 告警），旧线继续回退到 `registry.stateOf`，用于叠加只在实时阶段存在的事实（当前 `⏵` 自述、首 token 时刻）；没有该接口的宿主回退到已结算消息携带的自述。
 
 客户端值：
 
@@ -208,6 +209,8 @@ interface WorkingActivityView {
   turnStartedAt: number
   updatedAt: number
   lang: 'zh' | 'en'
+  stalled?: 'approval' | 'retry' | 'compaction' // 阻塞原因（供 Web/GUI 样式区分）
+  failed?: boolean         // 回合或结算工具失败标记
 }
 ```
 
@@ -219,7 +222,7 @@ interface WorkingActivityView {
 
 `publish: true` 时追加只记日志的工作状态记录。**默认关闭**：第一方 TUI、Web UI 与 GUI 读取投影，只有日志重放型消费者需要它。
 
-**DSH `0.2.x`（`0.2.0-rc.2` / `0.2.1-rc.2`）。** 写入走 `session.appendPluginRecord()`，记录类型 `plugin:working-activity/status`。宿主将其标记为 `ignorable: true`，无法识别的读取方会保留并跳过该记录，不会让会话无法 resume。
+**DSH `0.2.x`（`0.2.0-rc.2` / `0.2.1-rc.2` / `0.2.2-rc.5` 及 `0.2.3-alpha`）。** 写入走 `appendPluginRecord()`，记录类型 `plugin:working-activity/status`（`0.2.3-alpha.4+` 将该辅助函数从 `@deepseek-ai/dsh-session` 拆入 `@deepseek-ai/dsh-session-store`，支持回退解析）。宿主将其标记为 `ignorable: true`，无法识别的读取方会保留并跳过该记录，不会让会话无法 resume。
 
 **旧走廊（`0.1.0-rc.6` 至 `0.1.7-rc.2`）。** 这些宿主没有 `appendPluginRecord`，插件自动降级为通过 `session.append()` 追加 legacy `activity/status` 事件。该代事件没有 ignorable 标记，因此加载时插件会把类型注册进所有可达的 `dsh-session` 副本（包括 persistence 校验器实际解析到的那份）以保证 resume 与持久化读取可用；注册幂等且无条件执行，也能读取早期 `publish: true` 写下的日志。若读取方解析到插件锚点无法触达的副本，仍存在残余风险；第一方界面不需要开启发布。
 
@@ -250,29 +253,33 @@ interface WorkingActivityView {
 |---|---|---|---|---|
 | `0.1.0-rc.6` | 兼容维护¹ | 不支持 | 不支持 | legacy 投影形状测试、类型注册夹具 |
 | `0.1.2-alpha.2` | 兼容维护¹ | 不支持 | 不支持 | `pnpm run test:alpha2` |
-| `0.1.7-rc.2` | 支持 | 支持 | 不适用² | `pnpm run test:rc2` |
-| `0.2.0-rc.2` | 支持 | 支持 | 支持³ | 主测试套件 + RC2 宿主夹具 + client bundle 门禁 + GUI 契约门禁 |
-| `0.2.1-rc.2` | 支持 | 支持 | 支持³ | 主测试套件 + RC2 宿主夹具 + client bundle 门禁 + GUI 契约门禁 |
+| `0.1.7-rc.2` | 支持 | 支持 | 不适用² | 兼容声明与 `0.1.7` 审计基线 |
+| `0.2.0-rc.2` | 支持 | 支持 | 支持³ | GUI 0.22.4 推荐基线 + GUI 契约门禁 |
+| `0.2.1-rc.2` | 支持 | 支持 | 支持³ | `pnpm run test:rc2` 隔离夹具 + 宿主词表门禁 |
+| `0.2.2-rc.5` | 支持（`dsh-tui@0.20.2` 验证基线） | 支持 | 支持³ | 主测试套件 + 全部发布门禁 + client bundle 门禁 + GUI 契约门禁 |
+| `0.2.3-alpha.4+` | 前瞻兼容⁴ | 前瞻兼容⁴ | 前瞻兼容⁴ | peer 覆盖 `^0.2.3-alpha.1` + 门禁前瞻检查 |
 
 ¹ 为兼容性维护，由隔离夹具 / 形状断言覆盖；主开发树不再针对该线编译。
 ² 桌面 GUI 使用 0.2.x 内核线。
-³ 桌面 GUI 复用 Web 入口；GUI `0.22.4` 推荐 DSH `0.2.0-rc.2`，在 peer 范围内。详见 [GUI 兼容性](gui-compatibility.md)。
+³ 桌面 GUI 复用 Web 入口；`deepseek-harness-desktop@0.22.4` 推荐 DSH `0.2.0-rc.2`，在 peer 范围内。详见 [GUI 兼容性](gui-compatibility.md)。
+⁴ `0.2.3-alpha.4` 将 `appendPluginRecord`/`pluginRecordOf` 迁入 `@deepseek-ai/dsh-session-store`，并将 React（`^19.3.1`）与 `dsh-client-ui-slots` 迁为 `immediately: true` web boot row；本包与门禁脚本均已做前瞻适配。
 
-- TUI 支持取决于 `dsh-tui` 版本的 DSH 适配器；当前 `dsh-tui` 线以 `0.2.x` 为主目标，自行维护活动行 / 投影消费，并以 `publish: false` 挂载本包。
-- Web UI 需要 `0.1.7-rc.2`、`0.2.0-rc.2` 或 `0.2.1-rc.2` 客户端编队。
-- GUI 复用 Web 入口；插件运行在内核 Web 客户端（React 18.3.1），peer 覆盖 React 18 / 19。
+- TUI 支持取决于 `dsh-tui` 版本的 DSH 适配器；当前 `dsh-tui@0.20.2` 以 `0.2.2-rc.5` 为主验证目标，自行维护活动行 / 投影消费，并以 `publish: false` 挂载本包。
+- Web UI 支持 `0.1.7-rc.2` 与 `0.2.x`（`0.2.0-rc.2` / `0.2.1-rc.2` / `0.2.2-rc.5`，前瞻兼容 `0.2.3-alpha.4+`）客户端编队。
+- GUI 复用 Web 入口；插件运行在内核 Web 客户端（`0.2.0–0.2.2` 为 React 18.3.1，`0.2.3-alpha.4+` 为 React 19），peer 覆盖 React 18 / 19。
 
 ### 0.2.x 迁移摘要
 
 | 契约 | 变更 | 本包处理 |
 |---|---|---|
-| session projection 注册 | `stateSchema`、`stateVersion`、`init(header, inheritedEventCount)`、`wire.viewSchema` / `wire.view` | 单一继承定义同时携带新旧拼写 |
-| 投影读接口 | `stateOf(session, key)` 仍存在 | 用于叠加实时自述与首 token 时刻 |
+| session projection 注册 | `stateSchema`、`stateVersion`、`init(header, inheritedEventCount)`、`wire.viewSchema` / `wire.view`；`0.2.2+` 新增 `ProjectionHandle` 与 `wire.summary` | 单一定义同时携带新旧拼写；设 `wire.summary: false` 并优先使用 `ProjectionHandle.stateOf(session)` |
+| 投影读接口 | `0.2.2+` 弃用 `registry.stateOf(session, key)`，改由 `ProjectionHandle.stateOf(session)` 提供 | 优先使用 `ProjectionHandle`，旧线回退 `registry.stateOf`，叠加实时自述与首 token 时刻 |
 | 实时流 | `assistant/chunk` 不存在，增量走 `agent/assistant-stream` 帧 | `src/compat/assistant-stream.ts`；旧日志仍按 `assistant/chunk` 重放 |
 | 工具结果 | `message.toolCallId` / `message.isError`（`source.callId` 等价） | `src/compat/tool-result.ts` 分层读取，兼容旧日志的 content block 形状 |
-| 会话日志 | `SessionEvent.ignorable` 与 `appendPluginRecord` / `pluginRecordOf` | 已实现：`0.2.x` 写 ignorable `plugin:working-activity/status` 记录；旧走廊降级 legacy `activity/status` + 类型注册 |
-| TUI 读取 | 无 `tuiPrompt` 服务；投影是唯一通道 | TUI 由 `dsh-tui` 挂载并读取投影 |
-| GUI | Tauri；插件运行在内核 Web 客户端（React 18.3.1），复用 `platform: "web"` 客户端入口 | peer 范围 `^18.2.0 \|\| ^19.0.0` 同时覆盖内核与 GUI 宿主 |
+| 会话日志 | `SessionEvent.ignorable` 与 `appendPluginRecord` / `pluginRecordOf`（`0.2.3+` 迁入 `dsh-session-store`） | 已实现：`0.2.x` 写 ignorable `plugin:working-activity/status` 记录；旧走廊降级 legacy `activity/status` + 类型注册 |
+| 依赖声明 | `dsh-invariants` 冻结于 `0.2.0-rc.2`，不在 `0.2.1+` 内核中 | 全部 12 项框架 peer 在 `peerDependenciesMeta` 标为 `optional: true` |
+| TUI 读取 | 无 `tuiPrompt` 服务；投影是唯一通道 | TUI 由 `dsh-tui` 挂载并读取投影；新增 `./lang` 与 `./projection` 导出 |
+| GUI | Tauri；插件运行在内核 Web 客户端，复用 `platform: "web"` 客户端入口 | peer 范围 `^18.2.0 \|\| ^19.0.0` 同时覆盖内核与 GUI 宿主 |
 | 失效项 | `dsh-client-runtime`、`ConversationSnapshot.activity`、`session.events` | 已移除 / 改用 `snapshotEvents()` |
 
 ## Web UI 挂载机制
@@ -303,17 +310,18 @@ pnpm install --frozen-lockfile
 pnpm run build              # host tsc + client tsc，产物进 lib/types/
 pnpm run build:client       # 浏览器 bundle，产物 lib/client.js
 pnpm test                   # 单元 + Host 集成测试
-pnpm run verify:deps        # manifest 依赖门禁
+pnpm run verify:deps        # manifest 依赖与 optional peer 门禁
 pnpm run verify:lockfiles   # lockfile 一致性门禁
 pnpm run verify:host-vocabulary
+pnpm run verify:registration # split-tree 校验器注册门禁
 pnpm run verify:client-bundle
-pnpm run verify:gui         # 桌面 GUI 契约（GUI 检出不存在时跳过）
+pnpm run verify:gui         # 桌面 GUI 契约（GUI 检出不存在时仅跑插件自检）
 pnpm run prepublishOnly     # 全部发布门禁
 pnpm run test:alpha2        # 0.1.2-alpha.2 隔离夹具
 pnpm run test:rc2           # 0.2.1-rc.2 隔离夹具
 ```
 
-主开发树钉在 DSH `0.2.1-rc.2`（Cordis 4.0.5）。`test:alpha2` / `test:rc2` 各自使用独立 fixture 与锁文件加载已发布的 Host 图，避免把互斥 peer 图混装。父包重建后必须重装夹具（`pnpm run test:rc2` 已包含两步）。
+主开发树钉在 DSH `0.2.2-rc.5`（Cordis 4.1.0、Schemastery 3.19.0；冻结包 `dsh-invariants` 保持 `0.2.0-rc.2`）。`test:alpha2` / `test:rc2` 各自使用独立 fixture 与锁文件加载已发布的 Host 图，避免把互斥 peer 图混装。父包重建后必须重装夹具（`pnpm run test:rc2` 已包含两步）。
 
 ## 隐私与安全
 
