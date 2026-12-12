@@ -3,11 +3,12 @@
 #   pi   - the root pi extension package (`pi-working-activity`): plain TS, no
 #          build step, checked with `npm run typecheck` + `npm test` on Node 22 / 24.
 #   dsh  - the cordis plugin package `packages/activity/working-activity`
-#          (dev/test baseline DSH 0.2.2-rc.5).
+#          (dev/test baseline DSH 0.3.0-alpha.1).
 #
 # plus the gates that protect the Host corridors the plugin must keep working:
 # `alpha2-compat` (legacy 0.1.2-alpha.2 fixture), `rc2-compat` (0.2.1-rc.2
-# fixture), and `host-vocabulary` (Host event/payload/projection drift).
+# fixture), `rc5-compat` (0.2.2-rc.5 fixture, the npm `latest` line), and
+# `host-vocabulary` (Host event/payload/projection drift).
 # `ci-gate` aggregates every required job so branch protection needs a single
 # required status check.
 #
@@ -121,7 +122,7 @@ jobs:
         run: pnpm run test:alpha2
 
   rc2-compat:
-    name: current corridor (0.2.1-rc.2 fixture)
+    name: 0.2.1 corridor (0.2.1-rc.2 fixture)
     runs-on: ubuntu-latest
     timeout-minutes: 25
     defaults:
@@ -143,15 +144,42 @@ jobs:
         run: pnpm install --frozen-lockfile
       # Same shape as the alpha.2 job: build, install the fixture against the
       # published 0.2.1-rc.2 graph (frozen lockfile, strict peers), then run the
-      # fixture's real-Host integration and projection spikes. This is the
-      # corridor the shipping product actually runs, so a shape drift here is a
-      # release blocker rather than an observation.
+      # fixture's real-Host integration and projection spikes.
       - name: rc.2 corridor
         run: pnpm run test:rc2
       # The gate re-derives the Host surfaces from declarations, so it runs
       # against the fixture tree that the step above just installed.
       - name: Host vocabulary (rc.2 tree)
         run: node scripts/verify-host-vocabulary.mjs --tree ../working-activity-rc2-compat
+
+  rc5-compat:
+    name: npm latest corridor (0.2.2-rc.5 fixture)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: packages/activity/working-activity
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: |
+            packages/activity/working-activity/pnpm-lock.yaml
+            packages/activity/working-activity-rc5-compat/pnpm-lock.yaml
+      - name: Install (frozen)
+        run: pnpm install --frozen-lockfile
+      # 0.2.2-rc.5 is what `dsh` installs from npm `latest`, and the line hosts
+      # on Node older than 24.22.3 stay on, so a shape drift here is a release
+      # blocker rather than an observation. Same shape as the rc.2 job.
+      - name: rc.5 corridor
+        run: pnpm run test:rc5
+      - name: Host vocabulary (rc.5 tree)
+        run: node scripts/verify-host-vocabulary.mjs --tree ../working-activity-rc5-compat
 
   host-vocabulary:
     name: host vocabulary drift gate
@@ -180,7 +208,7 @@ jobs:
   ci-gate:
     name: ci-gate
     if: always()
-    needs: [pi, dsh-plugin, alpha2-compat, rc2-compat, host-vocabulary]
+    needs: [pi, dsh-plugin, alpha2-compat, rc2-compat, rc5-compat, host-vocabulary]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

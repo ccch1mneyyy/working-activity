@@ -5,7 +5,7 @@
 - 作者：chimney（[@ccch1mneyyy](https://github.com/ccch1mneyyy)）
 - 包名：`dsh-working-activity`
 - 许可证：BSD-3-Clause
-- 当前目标宿主线：DSH `0.2.x`（`0.2.0-rc.2` / `0.2.1-rc.2` / `0.2.2-rc.5`，前瞻兼容 `0.2.3-alpha`）；向下兼容 `0.1.7-rc.2`、`0.1.2-alpha.2`、`0.1.0-rc.6`
+- 当前目标宿主线：DSH `0.3.0-alpha.1`（主开发线，npm dist-tag `alpha`，即上游 `0.2.3` 线改号）与 `0.2.x`（`0.2.0-rc.2` / `0.2.1-rc.2` / `0.2.2-rc.5`，`0.2.2-rc.5` 为 npm `latest`）；向下兼容 `0.1.7-rc.2`、`0.1.2-alpha.2`、`0.1.0-rc.6`
 - 框架依赖策略：全部 12 项 `@deepseek-ai/*` 与 `react` peer 均在 `peerDependenciesMeta` 标为 `optional: true`；除主入口外还导出 `./client`、`./config`、`./events`、`./frames`、`./invariant`、`./lang`、`./projection`、`./status`
 
 npm 包 README（功能、配置、契约的权威文本）：[英文](../packages/activity/working-activity/README.md) / [中文](../packages/activity/working-activity/README.zh.md)。
@@ -42,6 +42,7 @@ packages/activity/working-activity/
 
 packages/activity/working-activity-alpha2-compat/   0.1.2-alpha.2 隔离夹具
 packages/activity/working-activity-rc2-compat/      0.2.1-rc.2 隔离夹具
+packages/activity/working-activity-rc5-compat/      0.2.2-rc.5 隔离夹具（npm latest）
 ```
 
 ## 安装
@@ -79,9 +80,9 @@ dsh --profile <profile> --dump-config
 
 | 界面 | 传输 | 落点 |
 |---|---|---|
-| TUI（`dsh-tui`） | `workingActivity` 投影 | `dsh-tui`（如 `0.20.2`，以 `0.2.2-rc.5` 为主验证目标）通过 `@deepseek-harness-tui/dsh-tui/working-activity` 挂载本包，固定 `publish: false`，在状态行渲染投影值；同时复用本包的 `./frames`、`./config`、`./lang` 与 `./projection` 子路径。 |
+| TUI（`dsh-tui`） | `workingActivity` 投影 | `dsh-tui` 通过 `@deepseek-harness-tui/dsh-tui/working-activity` 挂载本包，固定 `publish: false`，在状态行渲染投影值；同时复用本包的 `./frames`、`./config`、`./lang` 与 `./projection` 子路径。已发布的 `dsh-tui@0.20.2` 以 `0.2.2-rc.5` 为主验证目标（从 npm 捆绑 `dsh-working-activity@^0.6.0`）；`dsh-tui` 主线完成 0.3.0 升级后验证 `0.3.0-alpha.1`。 |
 | Web UI | `workingActivity` 投影 | `conversation.input.dock` 上的 `WorkingLine` 条目（id `activity`，order `15`），经 session 标准 kit 的 `useProjection('workingActivity')` 读取。 |
-| 桌面 GUI | `workingActivity` 投影 | Tauri GUI 与 Web UI 共用 `platform: "web"` 客户端入口、dock 座位与投影读取；插件运行在内核 Web 客户端（React 18.3.1），peer 同时覆盖 React 18 / 19。 |
+| 桌面 GUI | `workingActivity` 投影 | Tauri GUI 与 Web UI 共用 `platform: "web"` 客户端入口、dock 座位与投影读取；插件运行在内核 Web 客户端（`0.2.0–0.2.2` 为 React 18.3.1，`0.3.0-alpha.1` 为 `dsh-client-ui-react` 行提供的 React 19），peer 同时覆盖 React 18 / 19。 |
 
 ### TUI
 
@@ -119,7 +120,7 @@ Web 端只有一段：客户端条目随 npm 包分发（`lib/client.js`）。We
 
 ### 桌面 GUI
 
-桌面 GUI（`deepseek-harness-desktop`，Tauri）复用 Web 客户端入口：同一份 `dsh.client` 声明、同一个 `conversation.input.dock` 座位、同一次 `useProjection('workingActivity')` 读取，宿主侧同样是会话投影。要求与 Web UI 一致：组合 conversation / renderer / session 三个 boot row，并让 shell 的模块种子表提供 `react/jsx-runtime`。插件运行在内核 Web 客户端里（当前线是 React 18.3.1），不在 GUI 宿主的 React 树中；peer 范围同时覆盖 18 / 19。
+桌面 GUI（`deepseek-harness-desktop`，Tauri）复用 Web 客户端入口：同一份 `dsh.client` 声明、同一个 `conversation.input.dock` 座位、同一次 `useProjection('workingActivity')` 读取，宿主侧同样是会话投影。要求与 Web UI 一致：组合 conversation / renderer / session 三个 boot row，并让模块表提供 `react/jsx-runtime`（`0.2.x` 由 shell 种子表提供，`0.3.0-alpha.1` 由 `dsh-client-ui-react` 行提供）。插件运行在内核 Web 客户端里（`0.2.0–0.2.2` 为 React 18.3.1，`0.3.0-alpha.1` 为 React 19），不在 GUI 宿主的 React 树中；peer 范围同时覆盖 18 / 19。
 
 已验证项与限制见 [GUI 兼容性](gui-compatibility.md)。
 
@@ -222,7 +223,7 @@ interface WorkingActivityView {
 
 `publish: true` 时追加只记日志的工作状态记录。**默认关闭**：第一方 TUI、Web UI 与 GUI 读取投影，只有日志重放型消费者需要它。
 
-**DSH `0.2.x`（`0.2.0-rc.2` / `0.2.1-rc.2` / `0.2.2-rc.5` 及 `0.2.3-alpha`）。** 写入走 `appendPluginRecord()`，记录类型 `plugin:working-activity/status`（`0.2.3-alpha.4+` 将该辅助函数从 `@deepseek-ai/dsh-session` 拆入 `@deepseek-ai/dsh-session-store`，支持回退解析）。宿主将其标记为 `ignorable: true`，无法识别的读取方会保留并跳过该记录，不会让会话无法 resume。
+**DSH `0.2.x` / `0.3.0`（`0.2.0-rc.2` / `0.2.1-rc.2` / `0.2.2-rc.5` 及 `0.3.0-alpha.1`）。** 写入走 `appendPluginRecord()`，记录类型 `plugin:working-activity/status`（`0.2.3-alpha.4+` 起该辅助函数与 `pluginRecordOf` 从 `@deepseek-ai/dsh-session` 拆入 `@deepseek-ai/dsh-session-store`，`0.3.0` 上 `dsh-session` 已是库；`src/compat/session-store.ts` 支持回退解析）。宿主将其标记为 `ignorable: true`，无法识别的读取方会保留并跳过该记录，不会让会话无法 resume。
 
 **旧走廊（`0.1.0-rc.6` 至 `0.1.7-rc.2`）。** 这些宿主没有 `appendPluginRecord`，插件自动降级为通过 `session.append()` 追加 legacy `activity/status` 事件。该代事件没有 ignorable 标记，因此加载时插件会把类型注册进所有可达的 `dsh-session` 副本（包括 persistence 校验器实际解析到的那份）以保证 resume 与持久化读取可用；注册幂等且无条件执行，也能读取早期 `publish: true` 写下的日志。若读取方解析到插件锚点无法触达的副本，仍存在残余风险；第一方界面不需要开启发布。
 
@@ -256,17 +257,18 @@ interface WorkingActivityView {
 | `0.1.7-rc.2` | 支持 | 支持 | 不适用² | 兼容声明与 `0.1.7` 审计基线 |
 | `0.2.0-rc.2` | 支持 | 支持 | 支持³ | GUI 0.22.4 推荐基线 + GUI 契约门禁 |
 | `0.2.1-rc.2` | 支持 | 支持 | 支持³ | `pnpm run test:rc2` 隔离夹具 + 宿主词表门禁 |
-| `0.2.2-rc.5` | 支持（`dsh-tui@0.20.2` 验证基线） | 支持 | 支持³ | 主测试套件 + 全部发布门禁 + client bundle 门禁 + GUI 契约门禁 |
-| `0.2.3-alpha.4+` | 前瞻兼容⁴ | 前瞻兼容⁴ | 前瞻兼容⁴ | peer 覆盖 `^0.2.3-alpha.1` + 门禁前瞻检查 |
+| `0.2.2-rc.5`（npm `latest`） | 支持（`dsh-tui@0.20.2` 验证基线） | 支持 | 支持³ | `pnpm run test:rc5` 隔离夹具 + 宿主词表门禁 |
+| `0.3.0-alpha.1` | 支持（`dsh-tui` 主线）⁴ | 支持⁴ | 支持³ ⁴ | 主测试套件 + 全部发布门禁 + client bundle 门禁 + GUI 契约门禁 |
 
 ¹ 为兼容性维护，由隔离夹具 / 形状断言覆盖；主开发树不再针对该线编译。
 ² 桌面 GUI 使用 0.2.x 内核线。
 ³ 桌面 GUI 复用 Web 入口；`deepseek-harness-desktop@0.22.4` 推荐 DSH `0.2.0-rc.2`，在 peer 范围内。详见 [GUI 兼容性](gui-compatibility.md)。
-⁴ `0.2.3-alpha.4` 将 `appendPluginRecord`/`pluginRecordOf` 迁入 `@deepseek-ai/dsh-session-store`，并将 React（`^19.3.1`）与 `dsh-client-ui-slots` 迁为 `immediately: true` web boot row；本包与门禁脚本均已做前瞻适配。
+⁴ `0.3.0-alpha.1`（npm dist-tag `alpha`）即上游 `0.2.3` 线改号，取代此前的 `0.2.3-alpha.4+` 前瞻兼容行；接缝与处理见下方「0.3.0 迁移摘要」。Web 与 GUI 由 client bundle 与 GUI 契约静态门禁覆盖，尚未真机运行。
 
-- TUI 支持取决于 `dsh-tui` 版本的 DSH 适配器；当前 `dsh-tui@0.20.2` 以 `0.2.2-rc.5` 为主验证目标，自行维护活动行 / 投影消费，并以 `publish: false` 挂载本包。
-- Web UI 支持 `0.1.7-rc.2` 与 `0.2.x`（`0.2.0-rc.2` / `0.2.1-rc.2` / `0.2.2-rc.5`，前瞻兼容 `0.2.3-alpha.4+`）客户端编队。
-- GUI 复用 Web 入口；插件运行在内核 Web 客户端（`0.2.0–0.2.2` 为 React 18.3.1，`0.2.3-alpha.4+` 为 React 19），peer 覆盖 React 18 / 19。
+- TUI 支持取决于 `dsh-tui` 版本的 DSH 适配器；已发布的 `dsh-tui@0.20.2` 以 `0.2.2-rc.5` 为主验证目标（从 npm 捆绑 `dsh-working-activity@^0.6.0`），`dsh-tui` 主线完成 0.3.0 升级后验证 `0.3.0-alpha.1`；两者都自行维护活动行 / 投影消费，并以 `publish: false` 挂载本包。
+- Web UI 支持 `0.1.7-rc.2`、`0.2.x`（`0.2.0-rc.2` / `0.2.1-rc.2` / `0.2.2-rc.5`）与 `0.3.0-alpha.1` 客户端编队。
+- GUI 复用 Web 入口；插件运行在内核 Web 客户端（`0.2.0–0.2.2` 为 React 18.3.1，`0.3.0-alpha.1` 为 React 19），peer 覆盖 React 18 / 19。
+- Node：本包 `engines` 仍为 `^22.19 || >=24`；DSH `0.3.0` 宿主 CLI 自身要求 `^24.22.3 || >=26.13.1`（库包不声明 engines）。
 
 ### 0.2.x 迁移摘要
 
@@ -281,6 +283,22 @@ interface WorkingActivityView {
 | TUI 读取 | 无 `tuiPrompt` 服务；投影是唯一通道 | TUI 由 `dsh-tui` 挂载并读取投影；新增 `./lang` 与 `./projection` 导出 |
 | GUI | Tauri；插件运行在内核 Web 客户端，复用 `platform: "web"` 客户端入口 | peer 范围 `^18.2.0 \|\| ^19.0.0` 同时覆盖内核与 GUI 宿主 |
 | 失效项 | `dsh-client-runtime`、`ConversationSnapshot.activity`、`session.events` | 已移除 / 改用 `snapshotEvents()` |
+
+### 0.3.0 迁移摘要
+
+`0.3.0-alpha.1` 即上游 `0.2.3` 线改号。运行时此前已做前瞻适配，以下接缝均无需改动插件源码：
+
+| 契约 | 变更 | 本包处理 |
+|---|---|---|
+| 会话日志 | `dsh-session` 改为库；`appendPluginRecord` / `pluginRecordOf` 迁入 `@deepseek-ai/dsh-session-store` | `src/compat/session-store.ts` 已回退解析 `dsh-session-store`；新增开发依赖 `dsh-session-store` / `dsh-session-data` |
+| 投影注册表 | `snapshot()` 成为 `getProjections()` 的弃用别名；registry `stateOf` 弃用 | 继续使用 `ProjectionHandle.stateOf(session)`，不变 |
+| AgentLoop 配置 | 自 `0.2.3-alpha.4` / `0.3.0` 起拒绝 `agents` 配置键 | 只影响相关测试的装配 |
+| Web 模块表 | 共享基线仍是 RC2 的 11 个说明符，但供给方拆分：shell 静态表（`dsh-web-frontend@0.3.0-alpha.1`，`function rw()`）只种 `@deepseek-ai/cordis`、`zod`、`dsh-client-store`；`immediately` 行 `dsh-client-ui-react` 提供 `react`、`react/jsx-runtime`、`react-dom`、`react-dom/client`、`@tanstack/react-virtual`（React 19，`^19.3.1`）；`ui-slots` / `ui-primitives` / `ui-dockkit` 是自答其名的 `immediately` 行 | bundle 只 require `react/jsx-runtime`；externals 与产物格式（`window.__ModuleLoader__.load({ id, factory })`）不变 |
+| CSS 注入 | 官方 preset 改把样式表放进注册 `meta` | 内联 `<style data-plugin>` 仍可用（主应用页没有 style CSP） |
+| `dsh-client-ui-slots` | 包根变为 `immediately` 行的空 Host 面，`SlotCore` 只在其 `./client` bundle 中 | `verify-client-bundle.mjs` 在 `0.2.x` 从包根、在 `0.3.0` 求值该行的 `./client` bundle 取 `SlotCore`；仍不得写进 `dsh.client.inject` |
+| dock 槽位 | `conversation.input.dock` 仍为 `kind: list` / `scope: session`；todo order 0、goal 10（`dsh-client-ui-goal`）、queue 20 | order `15` 仍落在 goal 与 queue 之间；`useProjection` 仍是 session 标准 kit 座位 |
+| 插件兼容门禁 | `dsh-app-boot` 的 `evaluatePluginCompatibility` 要求每个 `@deepseek-ai/dsh-*` peer 都接纳运行中的内核版本（`includePrerelease`） | 全部 `dsh-*` peer（含冻结的 `dsh-invariants`）追加 `\|\| ^0.3.0-alpha.1`（覆盖整个 `0.3.x`）；cordis `^4.2.0-alpha.1` / schemastery `^3.20.0-alpha.1` peer 已接纳 0.3.0 的版本 |
+| Node | `0.3.0` 宿主 CLI 要求 `^24.22.3 \|\| >=26.13.1`；库包不声明 engines | 本包 `engines` 不变（`^22.19 \|\| >=24`） |
 
 ## Web UI 挂载机制
 
@@ -299,7 +317,7 @@ host Loader 条目（cordis.yml / bundle patch）
 - **subpath 必须是 `./client`**：client-modules 只解析 `exports["./client"]`（字符串或 `{ default }` 条件形式）。
 - **必须声明 `dsh.client`**：`platform: 'web'`；`inject` 只列真实 boot row（conversation / renderer / session），不是 Cordis 服务注入。
 - **bundle 必须是官方 closure-factory 格式**：产物调用 `window.__ModuleLoader__.load({ id, factory })`；CSS Modules 内联并自动注入 `<style data-plugin>`。
-- **平台模块必须保持 external**：RC2 shell 的种子表是 `react`、`react/jsx-runtime`、`react-dom`、`@deepseek-ai/cordis`、`zod`、`@tanstack/react-virtual`、`@deepseek-ai/dsh-client-store`、`-ui-slots`、`-ui-primitives`、`-ui-dockkit`。第三方 bundle 不得内联平台模块，否则运行时 identity 分裂。
+- **平台模块必须保持 external**：RC2 shell 的种子表是 `react`、`react/jsx-runtime`、`react-dom`、`react-dom/client`、`@deepseek-ai/cordis`、`zod`、`@tanstack/react-virtual`、`@deepseek-ai/dsh-client-store`、`-ui-slots`、`-ui-primitives`、`-ui-dockkit`。`0.3.0-alpha.1` 保持同一基线，只是供给方拆分：shell 只种 cordis / zod / `dsh-client-store`，React 系与 `@tanstack/react-virtual` 由 `immediately` 行 `dsh-client-ui-react` 提供，`-ui-slots` / `-ui-primitives` / `-ui-dockkit` 由各自的 `immediately` 行自答。第三方 bundle 不得内联平台模块，否则运行时 identity 分裂。
 - **bundle 缺失会 loud fail**：声明了 `dsh.client` 但 `lib/client.js` 不存在时，激活阶段抛 `MissingClientBundleError`。
 
 ## 开发与测试
@@ -319,9 +337,10 @@ pnpm run verify:gui         # 桌面 GUI 契约（GUI 检出不存在时仅跑�
 pnpm run prepublishOnly     # 全部发布门禁
 pnpm run test:alpha2        # 0.1.2-alpha.2 隔离夹具
 pnpm run test:rc2           # 0.2.1-rc.2 隔离夹具
+pnpm run test:rc5           # 0.2.2-rc.5 隔离夹具（npm latest）
 ```
 
-主开发树钉在 DSH `0.2.2-rc.5`（Cordis 4.1.0、Schemastery 3.19.0；冻结包 `dsh-invariants` 保持 `0.2.0-rc.2`）。`test:alpha2` / `test:rc2` 各自使用独立 fixture 与锁文件加载已发布的 Host 图，避免把互斥 peer 图混装。父包重建后必须重装夹具（`pnpm run test:rc2` 已包含两步）。
+主开发树钉在 DSH `0.3.0-alpha.1`（npm dist-tag `alpha`；Cordis 4.2.0-alpha.4、Schemastery 3.20.0-alpha.4；冻结包 `dsh-invariants` 保持 `0.2.0-rc.2`，无更新版本）。`test:alpha2` / `test:rc2` / `test:rc5` 各自使用独立 fixture 与锁文件加载已发布的 Host 图，避免把互斥 peer 图混装；`test:rc5` 覆盖 npm `latest` 的 `0.2.2-rc.5`。父包重建后必须重装夹具（`pnpm run test:rc2` / `test:rc5` 已包含两步）。
 
 ## 隐私与安全
 

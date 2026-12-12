@@ -11,7 +11,7 @@
 import { describe, expect, it, beforeEach, afterEach } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { SessionId, pluginRecordOf, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
@@ -19,6 +19,11 @@ import * as WorkingActivity from '../src/index'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { MockAdapter, textResponse, toolCallResponse } from './mock-adapter'
 import { setLangOverride } from '../src/lang.ts'
+import { resolvePluginRecordHelpers } from '../src/compat/session-store.ts'
+
+// `pluginRecordOf` left `dsh-session` for `dsh-session-store` in DSH 0.3.0; read
+// records through the plugin's own resolver so the suite follows either host.
+const pluginRecordOf = resolvePluginRecordHelpers().pluginRecordOf!
 
 // Deterministic language: the ambient machine may carry DSH_TUI_LANG or a
 // persisted ~/.dsh-tui/lang.json. The zh assertions below need zh pinned.
@@ -60,7 +65,8 @@ function activityEvents(log: readonly SessionEvent[]): Array<SessionEvent & { da
 async function harness(adapter: MockAdapter): Promise<Context> {
   const ctx = new Context()
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  // AgentLoop rejects an `agents` key from DSH 0.2.3-alpha.4 (published as 0.3.0).
+  await ctx.plugin(AgentLoop, {})
   // Publish is opt-in in the shipped default (see Config.publish); these
   // integration tests exist to cover the publishing path, so enable it.
   // `lang: 'zh'` pins the copy through the plugin config (the ambient
