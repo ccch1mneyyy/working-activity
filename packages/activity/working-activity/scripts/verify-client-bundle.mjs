@@ -53,9 +53,9 @@ const PROJECTION_KEY = 'workingActivity'
 // --- 1. The shared module baseline the bundle is allowed to require --------
 // Source: @deepseek-ai/dsh-web-frontend@0.2.1-rc.2 / 0.2.2-rc.5,
 // dist/assets/index-*.js — `function …(){return{...}}`, the web shell's static
-// module table. 0.3.0-alpha.1 keeps exactly this baseline but splits its
-// suppliers: the shell seeds only cordis, zod and dsh-client-store; the
-// `immediately` row `dsh-client-ui-react` provides react, react/jsx-runtime,
+// module table. 0.3.0 (alpha.1 and rc.1 alike) keeps exactly this baseline but
+// splits its suppliers: the shell seeds only cordis, zod and dsh-client-store;
+// the `immediately` row `dsh-client-ui-react` provides react, react/jsx-runtime,
 // react-dom, react-dom/client and @tanstack/react-virtual; and the
 // `immediately` rows of ui-slots / ui-primitives / ui-dockkit answer their own
 // names (packages/client/web README, "The shared module table"). This copy is

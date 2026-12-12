@@ -31,8 +31,8 @@ import { transform } from 'lightningcss'
  * `dsh-client-ui-slots` survives as a seed only (it is not a dsh-web-app
  * runtime dependency and declares no `dsh.client` boot row of its own).
  *
- * 0.3.0-alpha.1 keeps exactly this baseline but splits its suppliers: the
- * shell's static table (`dsh-web-frontend@0.3.0-alpha.1`, `function rw()`)
+ * 0.3.0 (alpha.1, rc.1) keeps exactly this baseline but splits its suppliers:
+ * the shell's static table (`dsh-web-frontend@0.3.0-rc.1`, `function rw()`)
  * seeds only cordis, zod and dsh-client-store; the `immediately` row
  * `dsh-client-ui-react` provides react, react/jsx-runtime, react-dom,
  * react-dom/client and @tanstack/react-virtual (React 19); and ui-slots /

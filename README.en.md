@@ -98,7 +98,7 @@ Both editions share the same phase rhythm—waiting, thinking, tool execution, a
 
 | Dimension | pi edition (`pi-working-activity` `v1.10.0`) | DSH edition (`dsh-working-activity` `v0.7.1`) |
 | --- | --- | --- |
-| **Host & runtime** | pi CLI `>= 0.81.0` (full PI `1.8+` support), Node `>= 22.19.0`, zero-build TypeScript | DSH `0.1.0-rc.6`–`0.3.0-alpha.1` (main development line `0.3.0-alpha.1`; npm `latest` is `0.2.2-rc.5`), Node `^22.19 \|\| >= 24` (the DSH `0.3.0` host CLI itself requires `^24.22.3 \|\| >= 26.13.1`), Cordis plugin + Web bundle |
+| **Host & runtime** | pi CLI `>= 0.81.0` (full PI `1.8+` support), Node `>= 22.19.0`, zero-build TypeScript | DSH `0.1.0-rc.6`–`0.3.0-rc.1` (main development line `0.3.0-rc.1`; npm `latest` is `0.2.2-rc.5`), Node `^22.19 \|\| >= 24` (the DSH `0.3.0` host CLI itself requires `^24.22.3 \|\| >= 26.13.1`), Cordis plugin + Web bundle |
 | **Surfaces** | pi CLI terminal (plus `working-activity:status` event bus for extensions like `PiPilot`) | `dsh-tui`, DSH Web UI, desktop GUI (`deepseek-harness-desktop`) |
 | **Transport & config** | `ctx.ui.setWorkingMessage` / `setWorkingIndicator`; `~/.pi/agent/working-activity.json` | `workingActivity` session projection (zero log writes by default); optional `publish: true` ignorable records |
 | **Platform highlights** | Live progress % & remaining-time ETA, fast-tool queue with sub-second ms stickiness, nested tools (`codemode`), prompt-wait timer pause, chat `⏵` dim/hide, cost & token accounting, compaction feedback, `git` branch context, `/activity settings` & `/activity doctor` | Single fold for three surfaces, task-level elapsed across interjections, compact HUD (`ctx`, todos, jobs, subagents, Agent Teams & `teamTasks`, goal, plan, queue), Web/GUI `stalled` (`approval`/`retry`/`compaction`) & `failed` states, per-pane local ticks, 9 subpath exports |
@@ -320,7 +320,8 @@ No `dsh-client-runtime` patch is needed on DSH `0.2.x` (`patches/webui-working-a
 | `0.2.0-rc.2` | Supported | Supported | Supported (GUI `0.22.4` baseline) | GUI contract gate & compatible peer range |
 | `0.2.1-rc.2` | Supported | Supported | Supported | `pnpm run test:rc2`, host vocabulary gate |
 | `0.2.2-rc.5` (npm `latest`) | Supported (`dsh-tui@0.20.2`) | Supported | Supported | `pnpm run test:rc5`, host vocabulary gate |
-| `0.3.0-alpha.1` (npm `alpha`, the former `0.2.3` train) | Supported (`dsh-tui` main line) | Supported | Supported | Main test suite, all publish gates, client bundle & GUI contract gate |
+| `0.3.0-alpha.1` (npm `alpha`, the former `0.2.3` train) | Supported | Supported | Supported | Main test suite baseline before `0.3.0-rc.1`; same `^0.3.0-alpha.1` peer range |
+| `0.3.0-rc.1` (npm `next`) | Supported (`dsh-tui` adapter moving here) | Supported | Supported | Main test suite, all publish gates, client bundle & GUI contract gate |
 
 <sub>HUD badges appear only when the host emits those events: <code>request/context</code>, <code>todo/write</code>, <code>goal/change</code>, <code>plan/mode</code>, <code>team/*</code>, and <code>subagent/catalog</code> exist on <code>0.1.2-alpha.2</code>; <code>job/*</code> and task-boundary <code>agent/inbox/spliced</code> arrive on <code>0.1.7+</code> (older hosts fall back to per-turn elapsed). Known limits: one status line per session; DSH emits no tool progress %, so long tools show elapsed time only; Web/GUI ticks locally between folds; the invariant companion requires explicit profile rows. Full details in the <a href="packages/activity/working-activity/README.md">DSH package README</a> and <a href="docs/dsh-working-activity.md">docs/dsh-working-activity.md</a>.</sub>
 
@@ -377,7 +378,7 @@ npm run typecheck   # TypeScript type check
 npm test            # test suite (all timers exit cleanly without --test-force-exit)
 ```
 
-**DSH edition** (development graph pinned to DSH `0.3.0-alpha.1` (npm dist-tag `alpha`), Cordis `4.2.0-alpha.4`, Schemastery `3.20.0-alpha.4`, and frozen `@deepseek-ai/dsh-invariants@0.2.0-rc.2`; npm `latest` `0.2.2-rc.5` is covered by the `test:rc5` fixture):
+**DSH edition** (development graph pinned to DSH `0.3.0-rc.1` (npm dist-tag `next`), Cordis `4.2.0`, Schemastery `3.20.0`, and frozen `@deepseek-ai/dsh-invariants@0.2.0-rc.2`; npm `latest` `0.2.2-rc.5` is covered by the `test:rc5` fixture):
 
 ```sh
 cd packages/activity/working-activity

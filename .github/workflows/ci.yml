@@ -3,7 +3,7 @@
 #   pi   - the root pi extension package (`pi-working-activity`): plain TS, no
 #          build step, checked with `npm run typecheck` + `npm test` on Node 22 / 24.
 #   dsh  - the cordis plugin package `packages/activity/working-activity`
-#          (dev/test baseline DSH 0.3.0-alpha.1).
+#          (dev/test baseline DSH 0.3.0-rc.1).
 #
 # plus the gates that protect the Host corridors the plugin must keep working:
 # `alpha2-compat` (legacy 0.1.2-alpha.2 fixture), `rc2-compat` (0.2.1-rc.2
