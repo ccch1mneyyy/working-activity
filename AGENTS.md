@@ -15,7 +15,7 @@
 - 插件源码:`packages/activity/working-activity/src/`(host 插件)+ `src/client/`(Web slot 插件)
 - 构建:`cd packages/activity/working-activity && pnpm install --frozen-lockfile && pnpm run build`(`build:client` 出浏览器 bundle `lib/client.js`)
 - 测试与门禁:
-  - 主测试套件:`pnpm test`(vitest,主开发图钉在已发布到 npm 的官方 `@deepseek-ai/dsh-*@0.3.0-alpha.1`(npm dist-tag `alpha`)、`@deepseek-ai/cordis@4.2.0-alpha.4`、`@deepseek-ai/schemastery@3.20.0-alpha.4`,冻结包 `@deepseek-ai/dsh-invariants@0.2.0-rc.2`,无需源码 workspace)
+  - 主测试套件:`pnpm test`(vitest,主开发图钉在已发布到 npm 的官方 `@deepseek-ai/dsh-*@0.3.0-rc.1`(npm dist-tag `next`)、`@deepseek-ai/cordis@4.2.0`、`@deepseek-ai/schemastery@3.20.0`,冻结包 `@deepseek-ai/dsh-invariants@0.2.0-rc.2`,无需源码 workspace)
   - 发布与契约门禁:`pnpm run verify:deps` / `verify:lockfiles` / `verify:host-vocabulary` / `verify:registration` / `verify:client-bundle` / `verify:gui`(或一次跑完 `pnpm run prepublishOnly`)
   - 兼容走廊夹具:`pnpm run test:alpha2`(`0.1.2-alpha.2`)、`pnpm run test:rc2`(`0.2.1-rc.2`)与 `pnpm run test:rc5`(`0.2.2-rc.5`,npm `latest`)
 - 自挂载 bundle:`cordis.patch.yml`,`dsh plugin add` 自动装配,无需手动挂载;全部 12 项框架 peer 均在 `peerDependenciesMeta` 标为 `optional: true`

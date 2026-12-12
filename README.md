@@ -98,7 +98,7 @@
 
 | 维度 | pi 版（`pi-working-activity` `v1.10.0`） | DSH 版（`dsh-working-activity` `v0.7.1`） |
 | --- | --- | --- |
-| **宿主与运行时** | pi CLI `>= 0.81.0`（PI `1.8+` 完整特性），Node `>= 22.19.0`，无构建直载 TS | DSH `0.1.0-rc.6`–`0.3.0-alpha.1`（主开发线 `0.3.0-alpha.1`；npm `latest` 为 `0.2.2-rc.5`），Node `^22.19 \|\| >= 24`（DSH `0.3.0` 宿主 CLI 自身要求 `^24.22.3 \|\| >= 26.13.1`），Cordis 插件 + Web bundle |
+| **宿主与运行时** | pi CLI `>= 0.81.0`（PI `1.8+` 完整特性），Node `>= 22.19.0`，无构建直载 TS | DSH `0.1.0-rc.6`–`0.3.0-rc.1`（主开发线 `0.3.0-rc.1`；npm `latest` 为 `0.2.2-rc.5`），Node `^22.19 \|\| >= 24`（DSH `0.3.0` 宿主 CLI 自身要求 `^24.22.3 \|\| >= 26.13.1`），Cordis 插件 + Web bundle |
 | **覆盖界面** | pi CLI 终端（并通过 `working-activity:status` 事件总线同步给 `PiPilot` 等扩展） | `dsh-tui`、DSH Web UI、桌面 GUI（`deepseek-harness-desktop`） |
 | **通道与存储** | `ctx.ui.setWorkingMessage` / `setWorkingIndicator`，配置存 `~/.pi/agent/working-activity.json` | `workingActivity` 会话投影（默认零日志写入）；可选 `publish: true` 追加 ignorable 记录 |
 | **独有能力** | 工具进度百分比与剩余时间 ETA、快工具队列与亚秒耗时粘留、嵌套工具 (`codemode`)、等用户确认暂停计时、聊天区 `⏵` 弱化/隐藏、成本与 token 核算、压缩感知、`git` 分支、`/activity settings` 面板与 `/activity doctor` | 一次折叠服务三端、跨插话任务级总用时、紧凑 HUD（`ctx`/待办/后台任务/子代理/Agent Team 与 `teamTasks`/目标/计划/排队）、Web/GUI 阻塞态 (`approval`/`retry`/`compaction`) 与失败态、多面板独立跳秒、9 个子路径导出 |
@@ -320,7 +320,8 @@ Web 端不再需要任何 runtime 补丁（`patches/webui-working-activity.patch
 | `0.2.0-rc.2` | 支持 | 支持 | 支持（GUI `0.22.4` 推荐内核） | GUI 契约门禁与兼容 peer 区间 |
 | `0.2.1-rc.2` | 支持 | 支持 | 支持 | `pnpm run test:rc2`、宿主词表门禁 |
 | `0.2.2-rc.5`（npm `latest`） | 支持（`dsh-tui@0.20.2`） | 支持 | 支持 | `pnpm run test:rc5`、宿主词表门禁 |
-| `0.3.0-alpha.1`（npm `alpha`，即原 `0.2.3` 线） | 支持（`dsh-tui` 主线） | 支持 | 支持 | 主测试套件、全部发布门禁、client bundle 与 GUI 契约门禁 |
+| `0.3.0-alpha.1`（npm `alpha`，即原 `0.2.3` 线） | 支持 | 支持 | 支持 | `0.3.0-rc.1` 之前的主测试套件基线；同一 `^0.3.0-alpha.1` peer 区间 |
+| `0.3.0-rc.1`（npm `next`） | 支持（`dsh-tui` 适配器正迁往此线） | 支持 | 支持 | 主测试套件、全部发布门禁、client bundle 与 GUI 契约门禁 |
 
 <sub>HUD 信号按宿主能力自动显现：<code>request/context</code>、<code>todo/write</code>、<code>goal/change</code>、<code>plan/mode</code>、<code>team/*</code>、<code>subagent/catalog</code> 在 <code>0.1.2-alpha.2</code> 已有；<code>job/*</code> 与跨插话任务边界 <code>agent/inbox/spliced</code> 从 <code>0.1.7+</code> 出现（更早宿主自动退回按回合计时）。已知限制：每会话单状态行；DSH 无工具进度百分比事件，长工具只显示已耗时；Web/GUI 秒数本地重算；不变量伴生插件需显式插入。完整细节见 <a href="packages/activity/working-activity/README.zh.md">插件包 README</a> 与 <a href="docs/dsh-working-activity.md">docs/dsh-working-activity.md</a>。</sub>
 
@@ -377,7 +378,7 @@ npm run typecheck   # TypeScript 类型检查
 npm test            # 测试套件（全部定时器干净退出，无需 --test-force-exit）
 ```
 
-**DSH 版**（主开发图钉在 DSH `0.3.0-alpha.1`（npm dist-tag `alpha`）、Cordis `4.2.0-alpha.4`、Schemastery `3.20.0-alpha.4` 与冻结包 `@deepseek-ai/dsh-invariants@0.2.0-rc.2`；npm `latest` 的 `0.2.2-rc.5` 由 `test:rc5` 夹具覆盖）：
+**DSH 版**（主开发图钉在 DSH `0.3.0-rc.1`（npm dist-tag `next`）、Cordis `4.2.0`、Schemastery `3.20.0` 与冻结包 `@deepseek-ai/dsh-invariants@0.2.0-rc.2`；npm `latest` 的 `0.2.2-rc.5` 由 `test:rc5` 夹具覆盖）：
 
 ```sh
 cd packages/activity/working-activity

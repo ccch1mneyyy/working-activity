@@ -2,5 +2,5 @@
 # last confirmed-consistent state. Both languages carry equal authority; after
 # editing either side, bring the other along and re-record both blob hashes via:
 #   git hash-object packages/activity/working-activity/README.md packages/activity/working-activity/README.zh.md
-README.md: 942e8cb4f7df0837c20a52af1861e4bcbb64c818
-README.zh.md: 3dacf67da8381b7b308ba138a5ae7502e67ed02d
+README.md: cbc060e95439d7b03f1fcbfbf35cfe4cdd89dbe0
+README.zh.md: bcdefbff6f2b85ba00b58c6d2dea10faf22bcd3d

@@ -24,7 +24,7 @@ Deliberate pins and differences from `../working-activity-rc2-compat`:
   0.2.1 `defineContentToolFixture` helper.
 
 It is isolated on every side: it does not share the main package's
-`0.3.0-alpha.1` Host/Web development graph, and it is a separate tree from
+`0.3.0-rc.1` Host/Web development graph, and it is a separate tree from
 `../working-activity-rc2-compat` (`0.2.1-rc.2`) and
 `../working-activity-alpha2-compat` (`0.1.2-alpha.2`). The fixtures exist so
 every supported corridor can be tested in one checkout without any one
