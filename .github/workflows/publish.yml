@@ -1,0 +1,77 @@
+name: publish
+
+# Publish one package to npm through npm trusted publishing (OIDC): the registry
+# trusts this workflow, so no token or one-time password is involved. Releases
+# still happen only when someone asks for one:
+#   gh workflow run publish.yml -f package=dsh-working-activity
+# Each package's trusted relationship is registered once with
+#   npm trust github <package> --file publish.yml --repo ccch1mneyyy/working-activity
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: npm package to publish
+        type: choice
+        required: true
+        options:
+          - dsh-working-activity
+          - pi-working-activity
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: publish-${{ inputs.package }}
+  cancel-in-progress: false
+
+jobs:
+  dsh:
+    if: inputs.package == 'dsh-working-activity'
+    name: publish dsh-working-activity
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: packages/activity/working-activity
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      # Trusted publishing needs npm 11.5.1 or later.
+      - name: npm with trusted publishing
+        run: npm install -g npm@^11.5.1
+      - name: Install (frozen)
+        run: pnpm install --frozen-lockfile
+      - name: Unit and integration tests
+        run: pnpm run test
+      # prepublishOnly runs the manifest, lockfile, host-vocabulary, build,
+      # registration and client-bundle gates before the upload.
+      - name: Publish
+        run: npm publish
+
+  pi:
+    if: inputs.package == 'pi-working-activity'
+    name: publish pi-working-activity
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: npm with trusted publishing
+        run: npm install -g npm@^11.5.1
+      # Same install as the pi CI job: the root package keeps no lockfile.
+      - name: Install dev dependencies
+        run: npm install --include=dev --no-audit --no-fund --no-package-lock
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Test
+        run: npm test
+      - name: Publish
+        run: npm publish
