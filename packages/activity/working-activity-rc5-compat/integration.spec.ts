@@ -54,7 +54,7 @@ import {
   modernAssistantStreamFrames,
   modernToolResult,
 } from './fixtures.ts'
-import { MockAdapter, textResponse, toolCallResponse } from './mock-adapter.ts'
+import { MockAdapter, holdUntil, textResponse, toolCallResponse } from './mock-adapter.ts'
 
 /**
  * RC2 plugin-record payload the session package's augmented map types here.
@@ -175,17 +175,31 @@ function scriptToolTurn(ctx: Context): MockAdapter {
 /** The `⏵` self-narration line the plugin is contracted to surface live. */
 const NARRATION = '正在修登录页样式'
 
-/** Register a scripted adapter that streams one narrated text answer. */
-function scriptNarratedTurn(ctx: Context): MockAdapter {
+/**
+ * Register a scripted adapter that streams one narrated text answer.
+ *
+ * The narrated sentence is its own delta, and the stream holds right after it
+ * until `release` settles: until then the answer cannot commit as
+ * `assistant/message`, so whatever the plugin shows meanwhile came from the
+ * live frames alone.
+ */
+function scriptNarratedTurn(ctx: Context, release: Promise<void>): MockAdapter {
   const adapter = new MockAdapter([
-    textResponse(`⏵ ${NARRATION}。\n\n完事。`),
+    textResponse(`⏵ ${NARRATION}。`, holdUntil(release), '\n\n完事。'),
   ])
   ctx.llm.registerAdapter(['mock'], adapter)
   return adapter
 }
 
-/** Create one scripted agent and drive it to idle. */
-async function runToolTurn(ctx: Context, sessionId: string, prompt = 'list files'): Promise<Agent> {
+/** One scripted turn in flight. */
+interface StartedTurn {
+  readonly agent: Agent
+  /** Resolves once the agent is idle again and the plugin's publishes settled. */
+  readonly settled: Promise<void>
+}
+
+/** Create one scripted agent and send the prompt, without waiting for the turn. */
+async function startToolTurn(ctx: Context, sessionId: string, prompt = 'list files'): Promise<StartedTurn> {
   // On this host line `AgentLoop.create()` is async (it awaits unpublished
   // setup and the ordered `agent/created` listeners before publishing).
   const agent = await ctx.agentLoop.create(SessionId(sessionId), { provider: 'mock', model: 'mock' })
@@ -194,10 +208,31 @@ async function runToolTurn(ctx: Context, sessionId: string, prompt = 'list files
     content: [{ type: 'text', text: prompt }],
     source: { kind: 'user' },
   }))
-  await idle
   // Let the plugin's microtask publishes and its tick timer settle.
-  await new Promise(resolve => setTimeout(resolve, 20))
+  const settled = idle.then(() => new Promise<void>(resolve => setTimeout(resolve, 20)))
+  return { agent, settled }
+}
+
+/** Create one scripted agent and drive it to idle. */
+async function runToolTurn(ctx: Context, sessionId: string, prompt = 'list files'): Promise<Agent> {
+  const { agent, settled } = await startToolTurn(ctx, sessionId, prompt)
+  await settled
   return agent
+}
+
+/**
+ * Poll until `probe` yields a value; fail with `what` once `timeoutMs` passes.
+ * The bound sits well under the test timeout, so a miss reports this failure
+ * rather than a bare test timeout.
+ */
+async function waitFor<T>(probe: () => T | undefined, what: string, timeoutMs = 2000): Promise<T> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const value = probe()
+    if (value !== undefined) return value
+    if (Date.now() >= deadline) throw new Error(`timed out after ${timeoutMs} ms waiting for ${what}`)
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
 }
 
 /**
@@ -256,11 +291,17 @@ function expectAttemptFrames(frames: readonly AssistantStreamFrame[]): void {
   if (end?.type === 'end') expect(end.index).toBe(chunks.length)
 }
 
-/** Mount the plugin, run one scripted turn, and collect its snapshots. */
+/**
+ * Mount the plugin, run one scripted turn, and collect its snapshots.
+ * @param midTurn - optional probe run once the prompt is sent, before the turn
+ *   is awaited; it reads the session's durable events so far. A probe whose
+ *   script holds the stream must release the hold before it settles.
+ */
 async function runActivityTurn(
   sessionId: string,
   script: (ctx: Context) => void = scriptToolTurn,
   prompt = 'list files',
+  midTurn?: (events: () => readonly SessionEvent[]) => Promise<void>,
 ): Promise<{ readonly events: readonly SessionEvent[]; readonly snapshots: readonly ActivitySnapshot[] }> {
   const ctx = new Context()
   let activityFiber: Fiber | undefined
@@ -272,7 +313,9 @@ async function runActivityTurn(
     // The plugin registers its own log-only event type at load; without it the
     // strict read paths (and therefore every published snapshot) refuse the log.
     expect(KNOWN_SESSION_EVENT_TYPES.has('activity/status')).toBe(true)
-    const agent = await runToolTurn(ctx, sessionId, prompt)
+    const { agent, settled } = await startToolTurn(ctx, sessionId, prompt)
+    await midTurn?.(() => recorder.eventsOf(agent.session))
+    await settled
     const events = recorder.eventsOf(agent.session)
     return { events, snapshots: activitySnapshots(events) }
   } finally {
@@ -430,7 +473,30 @@ describe('DSH 0.2.2-rc.5 compatibility', () => {
   // narration at all: the phase stays `waiting` until the turn ends.
   // ---------------------------------------------------------------------------
   it('P1: surfaces the thinking phase and the ⏵ narration from live stream frames', async () => {
-    const { snapshots } = await runActivityTurn('rc5-activity-live', scriptNarratedTurn, 'fix the login page')
+    // The settled `assistant/message` also promotes `thinking` and carries the
+    // narration, so an end-of-turn read cannot tell the two paths apart. The
+    // stream holds after the narrated delta instead, and the line must show
+    // while nothing has committed yet.
+    const hold = Promise.withResolvers<void>()
+    const { snapshots } = await runActivityTurn(
+      'rc5-activity-live',
+      ctx => scriptNarratedTurn(ctx, hold.promise),
+      'fix the login page',
+      async (events) => {
+        try {
+          const live = await waitFor(
+            () => activitySnapshots(events())
+              .find(snapshot => snapshot.phase === 'thinking' && snapshot.line.includes('⏵')),
+            'a published thinking snapshot carrying the ⏵ narration while the stream is held',
+          )
+          console.log(`[rc5 live] held-stream snapshot: ${JSON.stringify(live)}`)
+          expect(live.line).toContain(NARRATION)
+          expect(events().map(event => event.type)).not.toContain('assistant/message')
+        } finally {
+          hold.resolve()
+        }
+      },
+    )
     const phases = snapshots.map(snapshot => snapshot.phase)
     console.log(`[rc5 live] activity/status phases: ${JSON.stringify(phases)}`)
     console.log(`[rc5 live] narrated snapshots: ${JSON.stringify(snapshots.filter(s => s.line.includes('⏵')))}`)
@@ -509,8 +575,27 @@ describe('DSH 0.2.2-rc.5 compatibility', () => {
         const line = (value as { line?: unknown }).line
         if (typeof line === 'string') lines.push(line)
       })
-      scriptNarratedTurn(ctx)
-      const agent = await runToolTurn(ctx, 'rc5-narration', 'fix the login page')
+      const recorder = recordSessionEvents(ctx)
+      const hold = Promise.withResolvers<void>()
+      scriptNarratedTurn(ctx, hold.promise)
+      const { agent, settled } = await startToolTurn(ctx, 'rc5-narration', 'fix the login page')
+      try {
+        // Held after the narrated delta: the settled message (the durable
+        // half) cannot have committed, so the value read here owes its phase
+        // and its `⏵` line to the live overlay alone.
+        const held = await waitFor(() => {
+          const snapshot = ctx.sessionProjections.snapshot(agent.session)
+          const value = (snapshot as unknown as { values: Record<string, Record<string, unknown>> })
+            .values.workingActivity
+          return value?.phase === 'thinking' && String(value.line).includes('⏵') ? value : undefined
+        }, 'a thinking workingActivity value carrying the ⏵ narration while the stream is held')
+        console.log(`[rc5 narration] held-stream value: ${JSON.stringify(held)}`)
+        expect(held.line).toContain(NARRATION)
+        expect(recorder.eventsOf(agent.session).map(event => event.type)).not.toContain('assistant/message')
+      } finally {
+        hold.resolve()
+      }
+      await settled
       off()
 
       const snapshot = ctx.sessionProjections.snapshot(agent.session)
