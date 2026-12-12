@@ -25,6 +25,9 @@ vi.mock('@deepseek-ai/dsh-session', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@deepseek-ai/dsh-session')>()
   return {
     ...actual,
+    // Absent from DSH 0.3.0's `dsh-session` (it moved to `dsh-session-store`); declared so the
+    // compat resolver reads `undefined` and falls back instead of tripping vitest's strict mock.
+    pluginRecordOf: actual.pluginRecordOf,
     appendPluginRecord: (
       session: { append(type: string, data: unknown): void },
       type: string,

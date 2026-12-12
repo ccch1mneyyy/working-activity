@@ -23,8 +23,10 @@
  *    frozen module table; anything else means a cross-plugin value import or
  *    host-only code leaked into the browser bundle.
  * 4. Dock registration + render contract — the entry runs under a stub cordis
- *    context whose `slots` face delegates to the real RC2 `SlotCore` shipped by
- *    `dsh-client-ui-slots` (no DOM, no React renderer): it waits for the
+ *    context whose `slots` face delegates to the real `SlotCore` shipped by
+ *    `dsh-client-ui-slots` (its package root on 0.2.x; on 0.3.0 the root is the
+ *    empty Host face of an `immediately` row and the core ships only in that
+ *    row's own `./client` bundle) — no DOM, no React renderer: it waits for the
  *    `conversation.input.dock` declaration, registers id `activity` / order 15
  *    / registrant `dsh-working-activity`, sits between goal 10 and queue 20,
  *    and the exported component reads `useProjection('workingActivity')` and
@@ -41,18 +43,24 @@ import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
+import * as slotsRoot from '@deepseek-ai/dsh-client-ui-slots'
 
 const PACKAGE_ROOT = fileURLToPath(new URL('../', import.meta.url))
 const BUNDLE_ID = 'dsh-working-activity'
 const SLOT_KEY = 'conversation.input.dock'
 const PROJECTION_KEY = 'workingActivity'
 
-// --- 1. The 0.2.x seed table the bundle is allowed to require --------------
+// --- 1. The shared module baseline the bundle is allowed to require --------
 // Source: @deepseek-ai/dsh-web-frontend@0.2.1-rc.2 / 0.2.2-rc.5,
 // dist/assets/index-*.js — `function …(){return{...}}`, the web shell's static
-// module table. This copy is the independent oracle: the build table must agree
-// with it and every emitted specifier must land in it.
+// module table. 0.3.0-alpha.1 keeps exactly this baseline but splits its
+// suppliers: the shell seeds only cordis, zod and dsh-client-store; the
+// `immediately` row `dsh-client-ui-react` provides react, react/jsx-runtime,
+// react-dom, react-dom/client and @tanstack/react-virtual; and the
+// `immediately` rows of ui-slots / ui-primitives / ui-dockkit answer their own
+// names (packages/client/web README, "The shared module table"). This copy is
+// the independent oracle: the build table must agree with it and every emitted
+// specifier must land in it.
 const RC2_SEED_MODULES = [
   'react',
   'react/jsx-runtime',
@@ -106,7 +114,8 @@ assert.deepEqual(
 )
 assert.ok(
   !(clientDeclaration.inject ?? []).includes('@deepseek-ai/dsh-client-ui-slots'),
-  'dsh-client-ui-slots declares no dsh.client row — injecting it would compose a nonexistent boot row',
+  'dsh-client-ui-slots is a baseline module (a seed on 0.2.x, an immediately row on 0.3.0) — '
+  + 'injecting it would name a row 0.2.x never composes',
 )
 
 const packageRequire = createRequire(resolve(PACKAGE_ROOT, 'package.json'))
@@ -191,12 +200,37 @@ assert.equal(typeof client.apply, 'function', 'the entry must export apply(ctx)'
 assert.deepEqual(client.inject, ['slots'], 'the entry must inject the slots service')
 assert.equal(typeof client.WorkingLine, 'function', 'the entry must export the dock component')
 
-// --- 6. Dock registration against the real RC2 SlotCore -------------------
+// --- 6. Dock registration against the real SlotCore -----------------------
 // SlotRegistry (ui-renderer) is a cordis Service over this pure registry; the
 // artifact is driven through SlotCore directly so the gate exercises the
 // shipped load-time contract instead of a hand-written recorder: undeclared
 // targets defer, list entries need an `id`, list rendering order is ascending
 // `order`, and a declaration collapse removes its entries.
+/**
+ * The shipped `SlotCore`: the package root's export on 0.2.x; on 0.3.0 the
+ * root is the empty Host face of the `immediately` row, so the core is taken
+ * from that row's own `./client` bundle, evaluated the way the page runs it.
+ */
+async function loadSlotCore() {
+  if (typeof slotsRoot.SlotCore === 'function') return slotsRoot.SlotCore
+  const slotsBundle = await readFile(packageRequire.resolve('@deepseek-ai/dsh-client-ui-slots/client'), 'utf8')
+  let slotsFactory
+  // eslint-disable-next-line no-new-func -- the official row's shipped bundle, evaluated as the page would
+  new Function('window', slotsBundle)({
+    __ModuleLoader__: {
+      load(registration) {
+        if (registration.id === '@deepseek-ai/dsh-client-ui-slots') slotsFactory = registration.factory
+      },
+    },
+  })
+  assert.equal(typeof slotsFactory, 'function', 'dsh-client-ui-slots/client registered no module under its package name')
+  const exports = slotsFactory((specifier) => {
+    throw new Error(`dsh-client-ui-slots/client required "${specifier}"; the slot core is self-contained`)
+  })
+  assert.equal(typeof exports.SlotCore, 'function', 'dsh-client-ui-slots/client no longer exports SlotCore')
+  return exports.SlotCore
+}
+const SlotCore = await loadSlotCore()
 const core = new SlotCore()
 const injected = []
 const pendingInjections = []

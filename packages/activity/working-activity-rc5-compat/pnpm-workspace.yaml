@@ -1,0 +1,12 @@
+allowBuilds:
+  esbuild: true
+  # koffi ships prebuilt binaries; its postinstall builds from source and is not
+  # needed for the node-side fixture (the testkit only imports dsh-fs-local).
+  koffi: false
+# The plugin's optional `@deepseek-ai/dsh-invariants` peer is auto-installed
+# here. It is frozen at 0.2.0-rc.2 (no 0.2.2 release) and still declares
+# cordis ~4.0.4, while the 0.2.2-rc.5 graph runs cordis 4.1.0; admit that one
+# edge only, so every other peer stays strict.
+peerDependencyRules:
+  allowedVersions:
+    '@deepseek-ai/dsh-invariants>@deepseek-ai/cordis': 4.1.0

@@ -4,10 +4,54 @@ allowBuilds:
   # needed for the node-side plugin tests. pnpm 11 fails CI on an unlisted build
   # script, so deny it explicitly instead of leaving it ambiguous.
   koffi: false
+minimumReleaseAgeExclude:
+  - '@deepseek-ai/cordis@4.2.0-alpha.4'
+  - '@deepseek-ai/cosmokit@1.10.0-alpha.4'
+  - '@deepseek-ai/dsh-agent-loop-testkit@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-agent-loop@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-agent@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-attachment@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-brand@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-client-ui-conversation@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-client-ui-renderer@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-client-ui-session@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-client-ui-slots@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-error@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-fs-local@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-fs-patch@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-fs@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-llm@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-ptc-runtime@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-sandbox-policy@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-sandbox@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-scope@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-session-data-persisted@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-session-data@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-session-persistence@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-session-projection-cache@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-session-projection@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-session-store@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-session@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-storage-domain@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-storage@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-system-prompt@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-timeout@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-tool-registry-native@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-tool-registry-ptc@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-tools@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-typert-protocol@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-user-approval@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-util-crypto@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-util-file-operations@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-util-values@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-working-directory-context@0.3.0-alpha.1'
+  - '@deepseek-ai/dsh-working-directory@0.3.0-alpha.1'
+  - '@deepseek-ai/schemastery@3.20.0-alpha.4'
 
 # pnpm 11 no longer reads package.json's "pnpm" field, so settings live here.
 #
-# The development graph is pinned to the DSH 0.2.1-rc.2 corridor (cordis 4.0.5).
-# The legacy definition spellings are asserted in the unit suite; the alpha.2 and
-# 0.1.7 corridors run in their own isolated compatibility fixtures under
-# packages/activity/, so no pnpm override is needed here.
+# The development graph is pinned to the DSH 0.3.0-alpha.1 line (cordis
+# 4.2.0-alpha.4). The legacy definition spellings are asserted in the unit
+# suite; the 0.2.2-rc.5 (npm latest), 0.2.1-rc.2 and 0.1.2-alpha.2 corridors
+# run in their own isolated compatibility fixtures under packages/activity/,
+# so no pnpm override is needed here.

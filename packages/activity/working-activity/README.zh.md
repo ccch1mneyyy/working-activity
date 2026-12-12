@@ -23,7 +23,7 @@
 | | |
 | --- | --- |
 | **包名** | `dsh-working-activity` (`v0.7.0`) |
-| **宿主** | DSH `0.1.0-rc.6` 至 `0.2.2-rc.5`（含 `0.2.3-alpha.4+` 前瞻兼容；见[兼容性](#兼容性)） |
+| **宿主** | DSH `0.1.0-rc.6` 至 `0.3.0-alpha.1`（主开发线；npm `latest` 为 `0.2.2-rc.5`；见[兼容性](#兼容性)） |
 | **界面** | TUI（`dsh-tui`） · Web UI · 桌面 GUI（`deepseek-harness-desktop`） |
 | **传输** | 会话投影 `workingActivity`；可选的 ignorable `plugin:working-activity/status` 记录 |
 | **子路径导出** | `.`、`./client`、`./config`、`./events`、`./frames`、`./invariant`、`./lang`、`./projection`、`./status` |
@@ -214,7 +214,7 @@ dsh --profile <profile>
 
 ### 桌面 GUI
 
-桌面 GUI（`deepseek-harness-desktop`，Tauri）复用 Web 客户端入口：同一份 `platform: "web"` 声明、同一个 `conversation.input.dock` 座位、同一次 `useProjection('workingActivity')` 读取与同一套宿主会话投影。插件运行在内核 Web 客户端里（`0.2.0–0.2.2` 为 React `18.3.1`，`0.2.3-alpha.4+` 为 React `19`），不在 GUI 宿主的 React 树中；`react` peer 范围（`^18.2.0 || ^19.0.0`）同时覆盖两者，React 19 宿主不会把第二份 React 副本带进 bundle。
+桌面 GUI（`deepseek-harness-desktop`，Tauri）复用 Web 客户端入口：同一份 `platform: "web"` 声明、同一个 `conversation.input.dock` 座位、同一次 `useProjection('workingActivity')` 读取与同一套宿主会话投影。插件运行在内核 Web 客户端里（`0.2.0–0.2.2` 为 React `18.3.1`，`0.2.3-alpha.4+` / `0.3.0-alpha.1` 为 React `19`），不在 GUI 宿主的 React 树中；`react` peer 范围（`^18.2.0 || ^19.0.0`）同时覆盖两者，React 19 宿主不会把第二份 React 副本带进 bundle。
 
 GUI 侧要求与 Web UI 一致：组合上述三个 boot row，并在 shell 模块种子表中提供 `react/jsx-runtime`。已验证契约、证据与已知限制见 [`docs/gui-compatibility.md`](../../../docs/gui-compatibility.md)。
 
@@ -306,7 +306,7 @@ interface WorkingActivityView {
 
 `publish: true` 会追加只记日志的工作状态记录，供重放会话日志的消费者使用。该项**默认关闭**：第一方 TUI、Web UI 与桌面 GUI 都读取投影，不需要向共享日志追加。
 
-- **DSH `0.2.x`（`0.2.0-rc.2` / `0.2.1-rc.2` / `0.2.2-rc.5` / `0.2.3-alpha`）。** 写入走 `appendPluginRecord()`，记录类型 `plugin:working-activity/status`（`0.2.3-alpha.4+` 支持回退解析 `@deepseek-ai/dsh-session-store`）。宿主将其标记为 `ignorable: true`，无法识别的记录会被保留并跳过，不会让会话无法 resume。
+- **DSH `0.2.x` / `0.3.0`（`0.2.0-rc.2` / `0.2.1-rc.2` / `0.2.2-rc.5` / `0.3.0-alpha.1`）。** 写入走 `appendPluginRecord()`，记录类型 `plugin:working-activity/status`（`0.2.3-alpha.4+` / `0.3.0` 支持回退解析 `@deepseek-ai/dsh-session-store`；`0.3.0` 上 `dsh-session` 已是库）。宿主将其标记为 `ignorable: true`，无法识别的记录会被保留并跳过，不会让会话无法 resume。
 - **旧走廊（`0.1.0-rc.6` 至 `0.1.7-rc.2`）。** 这些宿主没有 `appendPluginRecord`，插件降级为通过 `session.append()` 追加 legacy `activity/status` 会话事件。因该代没有 ignorable 标记，插件在加载时会无条件且幂等地把类型注册进所有可达的 `dsh-session` 副本（包括持久化校验器解析到的那份），保证 resume 与持久化读取可用，也能读取更早写下的日志。若某个读取方解析到插件锚点无法触达的 `dsh-session` 副本，仍存在残余风险；第一方界面不需要开启发布。
 
 <details>
@@ -346,18 +346,19 @@ Node 半边支持下列宿主线。界面列说明该宿主线上可用的渲染
 | `0.1.7-rc.2` | 支持 | 支持 | 不适用² | 兼容 peer 区间与 `0.1.7` 宿主审计基线 |
 | `0.2.0-rc.2` | 支持 | 支持 | 支持³ | GUI `0.22.4` 推荐基线 + GUI 契约门禁 |
 | `0.2.1-rc.2` | 支持 | 支持 | 支持³ | `pnpm run test:rc2`（隔离宿主夹具）+ 宿主词表门禁 |
-| `0.2.2-rc.5` | 支持（`dsh-tui@0.20.2`） | 支持 | 支持³ | 主测试套件 + 全部发布门禁 + client bundle + GUI 契约门禁 |
-| `0.2.3-alpha.4+` | 前瞻兼容⁴ | 前瞻兼容⁴ | 前瞻兼容⁴ | peer 覆盖 `^0.2.3-alpha.1` + 前瞻兼容门禁 |
+| `0.2.2-rc.5`（npm `latest`） | 支持（`dsh-tui@0.20.2`） | 支持 | 支持³ | `pnpm run test:rc5`（隔离宿主夹具）+ 宿主词表门禁 |
+| `0.3.0-alpha.1` | 支持（`dsh-tui` 主线）⁴ | 支持⁴ | 支持³ ⁴ | 主测试套件 + 全部发布门禁 + client bundle + GUI 契约门禁 |
 
 ¹ 为兼容性维护，由隔离夹具 / 形状断言覆盖；主开发树不再针对该线编译。
 ² 桌面 GUI 使用 `0.2.x` 内核线，`0.1.7-rc.2` 不是 GUI 目标。
 ³ 桌面 GUI 复用 Web 客户端入口。`deepseek-harness-desktop@0.22.4` 推荐 DSH `0.2.0-rc.2`，该版本在 peer 范围内。已验证契约、证据与剩余限制见 [`docs/gui-compatibility.md`](../../../docs/gui-compatibility.md)。
-⁴ `0.2.3-alpha.4` 将 `appendPluginRecord` / `pluginRecordOf` 拆入 `@deepseek-ai/dsh-session-store`，并将 React（`@deepseek-ai/dsh-client-ui-react` 中的 `^19.3.1`）与 `@deepseek-ai/dsh-client-ui-slots` 提升为 `immediately: true` web boot row；本包唯一的 `require('react/jsx-runtime')`、peer 区间与验证门禁已同时覆盖两条线。
+⁴ `0.3.0-alpha.1`（npm dist-tag `alpha`）即上游 `0.2.3` 线改号，取代此前的 `0.2.3-alpha.4+` 前瞻兼容行。它将 `appendPluginRecord` / `pluginRecordOf` 迁入 `@deepseek-ai/dsh-session-store`（`dsh-session` 改为库），共享模块基线不变但供给方拆分（React `^19.3.1` 由 `immediately` 行 `@deepseek-ai/dsh-client-ui-react` 提供；`dsh-client-ui-slots` / `-ui-primitives` / `-ui-dockkit` 为 `immediately` 行）。每个 `@deepseek-ai/dsh-*` peer（含 `dsh-invariants`）都以 `|| ^0.3.0-alpha.1` 结尾，因为 0.3.0 内核要求每个此类 peer 都接纳运行中的内核版本，否则跳过插件。插件源码无需改动；Web 与 GUI 由 client bundle 与 GUI 契约静态门禁覆盖，尚未真机运行。已发布的 `dsh-tui@0.20.2` 以 `0.2.2-rc.5` 为目标；`dsh-tui` 主线验证 `0.3.0-alpha.1`。
 
 说明：
 
-- **TUI** 需要 `dsh-tui` 版本的 DSH 适配器支持同一条宿主线。`dsh-tui@0.20.2` 以 DSH `0.2.2-rc.5` 为主验证目标，自行维护投影消费，并以 `publish: false` 挂载本包。只有宿主组合了 `ctx.tuiPrompt` 时才注册 `${activity}`，当前 DSH 线不组合该服务。
-- **Web UI** 支持 `0.1.7-rc.2` 与 `0.2.x`（`0.2.0-rc.2` 至 `0.2.2-rc.5`，前瞻兼容 `0.2.3-alpha.4+`）客户端编队。在 `0.2.0–0.2.2` 上，浏览器 bundle 按 shell 种子表构建（`react`、`react/jsx-runtime`、`react-dom`、`@deepseek-ai/cordis`、`zod`、`@tanstack/react-virtual`、`@deepseek-ai/dsh-client-store`、`-ui-slots`、`-ui-primitives`、`-ui-dockkit`）；在 `0.2.3-alpha.4+` 上，其唯一运行时导入（`react/jsx-runtime`）由 `@deepseek-ai/dsh-client-ui-react` 提供。
+- **TUI** 需要 `dsh-tui` 版本的 DSH 适配器支持同一条宿主线。`dsh-tui@0.20.2` 以 DSH `0.2.2-rc.5` 为主验证目标（并从 npm 捆绑 `dsh-working-activity@^0.6.0`）；`dsh-tui` 主线验证 `0.3.0-alpha.1`。两者都自行维护投影消费，并以 `publish: false` 挂载本包。只有宿主组合了 `ctx.tuiPrompt` 时才注册 `${activity}`，当前 DSH 线不组合该服务。
+- **Web UI** 支持 `0.1.7-rc.2`、`0.2.x`（`0.2.0-rc.2` 至 `0.2.2-rc.5`）与 `0.3.0-alpha.1` 客户端编队。在 `0.2.0–0.2.2` 上，浏览器 bundle 按 shell 种子表构建（`react`、`react/jsx-runtime`、`react-dom`、`react-dom/client`、`@deepseek-ai/cordis`、`zod`、`@tanstack/react-virtual`、`@deepseek-ai/dsh-client-store`、`-ui-slots`、`-ui-primitives`、`-ui-dockkit`）。`0.3.0-alpha.1` 保持同一基线但拆分供给方：shell 只种 `@deepseek-ai/cordis`、`zod` 与 `@deepseek-ai/dsh-client-store`；`immediately` 行 `@deepseek-ai/dsh-client-ui-react` 提供 `react`、`react/jsx-runtime`、`react-dom`、`react-dom/client` 与 `@tanstack/react-virtual`；`-ui-slots` / `-ui-primitives` / `-ui-dockkit` 是自答其名的 `immediately` 行。因此该线上 bundle 唯一的运行时导入（`react/jsx-runtime`）由 `@deepseek-ai/dsh-client-ui-react` 提供。
+- **Node**：本包 `engines` 声明 `^22.19 || >=24`；DSH `0.3.0` 宿主 CLI 自身要求 Node `^24.22.3 || >=26.13.1`（其库包不声明 engines）。
 - **桌面 GUI** 复用 Web 入口：`platform: "web"`、同一 dock 座位与同一投影。peer 范围覆盖 React 19；在 `0.2.0–0.2.2` 上插件运行在内核 Web 客户端（React `18.3.1`）中，不在 GUI 宿主的 React 19 树内。运行 `pnpm run verify:gui` 检查 GUI 契约（插件自检始终执行；GUI 检出不存在时跳过 GUI 侧检查）。
 - **旧日志消费者**（如重放会话日志的终端 UI）可在任一支持宿主线上设 `publish: true`：`0.2.x` 写 ignorable 插件记录，旧线降级为 legacy `activity/status` 事件并由注册垫片兜底。
 - **HUD 可用性**取决于宿主组合与日志信号：`request/context`、`todo/write`、`goal/change`、`plan/mode`、`team/*`、`subagent/catalog` 在 `0.1.2-alpha.2` 已有；`job/*` 与 `agent/inbox/spliced` 在 `0.1.7+` 出现（`0.1.2-alpha.2` 没有）。缺失信号不渲染徽章，也绝不猜值。
@@ -379,7 +380,7 @@ src/
   invariant.ts             可选的 dsh-invariants 伴生插件
   compat/
     session-events.ts      持久 SessionEvent → ActivityEvent
-    session-store.ts       appendPluginRecord / pluginRecordOf 查找（0.2.0–0.2.3+）
+    session-store.ts       appendPluginRecord / pluginRecordOf 查找（0.2.0–0.3.0）
     assistant-stream.ts    实时 agent/assistant-stream 帧 → ActivityEvent
     tool-result.ts         tool/result 的 call id 与失败读取
   client/
@@ -418,9 +419,10 @@ pnpm run verify:gui          # 桌面 GUI 契约（插件自检始终执行）
 pnpm run prepublishOnly      # 全部发布门禁
 pnpm run test:alpha2         # 隔离的 0.1.2-alpha.2 宿主夹具
 pnpm run test:rc2            # 隔离的 0.2.1-rc.2 宿主夹具
+pnpm run test:rc5            # 隔离的 0.2.2-rc.5 宿主夹具（npm latest）
 ```
 
-主开发图钉在 DSH `0.2.2-rc.5`（Cordis `4.1.0`、Schemastery `3.19.0`；冻结包 `@deepseek-ai/dsh-invariants@0.2.0-rc.2`）。`test:alpha2` 与 `test:rc2` 各自携带独立锁文件与已发布宿主图，互斥 peer 集合不会混装。父包重建后必须重装夹具（`pnpm run test:rc2` 已包含两步）。
+主开发图钉在 DSH `0.3.0-alpha.1`（npm dist-tag `alpha`；Cordis `4.2.0-alpha.4`、Schemastery `3.20.0-alpha.4`；冻结包 `@deepseek-ai/dsh-invariants@0.2.0-rc.2`，无更新版本）。`test:alpha2`、`test:rc2` 与 `test:rc5` 各自携带独立锁文件与已发布宿主图，互斥 peer 集合不会混装；`test:rc5` 覆盖 npm `latest`（`0.2.2-rc.5`）。父包重建后必须重装夹具（`pnpm run test:rc2` / `test:rc5` 已包含两步）。
 
 客户端 bundle 是经 `window.__ModuleLoader__.load({ id, factory })` 加载的闭包工厂产物，无浏览器即可校验：loader 契约、模块说明符相对 RC2 种子表的纯度、声明的客户端行，以及 dock 注册与渲染分支。
 
@@ -454,7 +456,7 @@ pnpm run test:rc2            # 隔离的 0.2.1-rc.2 宿主夹具
 <summary><b>开启 publish 后会话无法 resume</b></summary>
 <br>
 
-在 DSH `0.2.x`（`0.2.0-rc.2` 至 `0.2.2-rc.5` 及 `0.2.3-alpha`）上，发布的快照是 ignorable 插件记录，不会阻塞 resume。旧走廊会尝试向所有可达的 `dsh-session` 副本注册 legacy 类型；若读取方解析到插件无法触达的副本，请关闭 `publish`。第一方界面不需要开启它。
+在 DSH `0.2.x` / `0.3.0`（`0.2.0-rc.2` 至 `0.3.0-alpha.1`）上，发布的快照是 ignorable 插件记录，不会阻塞 resume。旧走廊会尝试向所有可达的 `dsh-session` 副本注册 legacy 类型；若读取方解析到插件无法触达的副本，请关闭 `publish`。第一方界面不需要开启它。
 
 </details>
 

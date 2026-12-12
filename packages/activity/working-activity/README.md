@@ -23,7 +23,7 @@
 | | |
 | --- | --- |
 | **Package** | `dsh-working-activity` (`v0.7.0`) |
-| **Host** | DSH `0.1.0-rc.6` through `0.2.2-rc.5` (plus `0.2.3-alpha.4+` forward compatibility; see [Compatibility](#compatibility)) |
+| **Host** | DSH `0.1.0-rc.6` through `0.3.0-alpha.1` (main development line; npm `latest` is `0.2.2-rc.5`; see [Compatibility](#compatibility)) |
 | **Surfaces** | TUI (`dsh-tui`) · Web UI · desktop GUI (`deepseek-harness-desktop`) |
 | **Wire transport** | Session projection `workingActivity`; optional ignorable `plugin:working-activity/status` records |
 | **Subpath exports** | `.`, `./client`, `./config`, `./events`, `./frames`, `./invariant`, `./lang`, `./projection`, `./status` |
@@ -214,7 +214,7 @@ Declared client cohort in `package.json`:
 
 ### Desktop GUI
 
-The desktop GUI (`deepseek-harness-desktop`, Tauri) shares the Web client entry: the same `platform: "web"` declaration, the same `conversation.input.dock` seat, the same `useProjection('workingActivity')` read, and the same host session projection. The plugin runs inside the kernel Web client (React `18.3.1` on `0.2.0–0.2.2`, React `19` on `0.2.3-alpha.4+`), not the GUI host's React tree; the `react` peer range (`^18.2.0 || ^19.0.0`) covers both so a React 19 host does not force a second React copy into the bundle.
+The desktop GUI (`deepseek-harness-desktop`, Tauri) shares the Web client entry: the same `platform: "web"` declaration, the same `conversation.input.dock` seat, the same `useProjection('workingActivity')` read, and the same host session projection. The plugin runs inside the kernel Web client (React `18.3.1` on `0.2.0–0.2.2`, React `19` on `0.2.3-alpha.4+` / `0.3.0-alpha.1`), not the GUI host's React tree; the `react` peer range (`^18.2.0 || ^19.0.0`) covers both so a React 19 host does not force a second React copy into the bundle.
 
 Requirements match Web UI: compose the three boot rows above and expose `react/jsx-runtime` in the shell's module seed table. See [`docs/gui-compatibility.md`](../../../docs/gui-compatibility.md) for the verified contract, evidence, and known limits.
 
@@ -306,7 +306,7 @@ Because the projection is event-driven, `line` can trail wall-clock time between
 
 `publish: true` appends a log-only working-activity record for consumers that replay the session log. It is **off by default**: first-party TUI, Web UI, and desktop GUI all read the projection and do not need log publishing.
 
-- **DSH `0.2.x` (`0.2.0-rc.2` / `0.2.1-rc.2` / `0.2.2-rc.5` / `0.2.3-alpha`).** Writes via `appendPluginRecord()` with record type `plugin:working-activity/status` (with fallback resolution to `@deepseek-ai/dsh-session-store` on `0.2.3-alpha.4+`). The host marks the record `ignorable: true`; unrecognized records are retained and skipped, so resume stays safe.
+- **DSH `0.2.x` / `0.3.0` (`0.2.0-rc.2` / `0.2.1-rc.2` / `0.2.2-rc.5` / `0.3.0-alpha.1`).** Writes via `appendPluginRecord()` with record type `plugin:working-activity/status` (with fallback resolution to `@deepseek-ai/dsh-session-store` on `0.2.3-alpha.4+` / `0.3.0`; on `0.3.0` `dsh-session` is a library). The host marks the record `ignorable: true`; unrecognized records are retained and skipped, so resume stays safe.
 - **Older corridors (`0.1.0-rc.6` through `0.1.7-rc.2`).** `appendPluginRecord` does not exist there, so the plugin falls back to the legacy `activity/status` event via `session.append()`. Because that generation lacks an ignorable marker, the plugin unconditionally and idempotently registers the type in every reachable `dsh-session` copy at load time (including the copy resolved by the persistence validator) so resume and reads keep working, including for logs written earlier. A residual risk remains if a reader resolves a `dsh-session` copy unreachable from the plugin's anchors; first-party surfaces do not need publishing.
 
 <details>
@@ -346,18 +346,19 @@ The Node half supports the host lines below. Surface columns describe which rend
 | `0.1.7-rc.2` | Supported | Supported | Not applicable² | Compatible peer range & `0.1.7` host audit baseline |
 | `0.2.0-rc.2` | Supported | Supported | Supported³ | GUI `0.22.4` recommended baseline + GUI contract gate |
 | `0.2.1-rc.2` | Supported | Supported | Supported³ | `pnpm run test:rc2` (isolated host fixture) + vocabulary gate |
-| `0.2.2-rc.5` | Supported (`dsh-tui@0.20.2`) | Supported | Supported³ | Main suite + all publish gates + client-bundle + GUI contract gate |
-| `0.2.3-alpha.4+` | Forward-compatible⁴ | Forward-compatible⁴ | Forward-compatible⁴ | Peer range `^0.2.3-alpha.1` + forward-compatible gates |
+| `0.2.2-rc.5` (npm `latest`) | Supported (`dsh-tui@0.20.2`) | Supported | Supported³ | `pnpm run test:rc5` (isolated host fixture) + vocabulary gate |
+| `0.3.0-alpha.1` | Supported (`dsh-tui` main line)⁴ | Supported⁴ | Supported³ ⁴ | Main suite + all publish gates + client-bundle + GUI contract gate |
 
 ¹ Maintained for compatibility and exercised by isolated fixtures / shape assertions; the main development tree is no longer compiled against this line.
 ² The desktop GUI ships the `0.2.x` kernel line; `0.1.7-rc.2` is not a GUI target.
 ³ The desktop GUI reuses the Web client entry. `deepseek-harness-desktop@0.22.4` recommends DSH `0.2.0-rc.2`, which the peer range covers. [`docs/gui-compatibility.md`](../../../docs/gui-compatibility.md) records the verified contract, evidence, and remaining limits.
-⁴ `0.2.3-alpha.4` splits `appendPluginRecord` / `pluginRecordOf` into `@deepseek-ai/dsh-session-store` and promotes React (`^19.3.1` in `@deepseek-ai/dsh-client-ui-react`) and `@deepseek-ai/dsh-client-ui-slots` to `immediately: true` web boot rows; the bundle's `require('react/jsx-runtime')`, peer ranges, and verification gates cover both lines.
+⁴ `0.3.0-alpha.1` (npm dist-tag `alpha`) is the upstream `0.2.3` train renumbered and replaces the former `0.2.3-alpha.4+` forward-compatibility row. It moves `appendPluginRecord` / `pluginRecordOf` into `@deepseek-ai/dsh-session-store` (`dsh-session` is now a library) and keeps the same shared module baseline with split suppliers (React `^19.3.1` from the `immediately` row `@deepseek-ai/dsh-client-ui-react`; `dsh-client-ui-slots` / `-ui-primitives` / `-ui-dockkit` as `immediately` rows). Every `@deepseek-ai/dsh-*` peer, `dsh-invariants` included, ends with `|| ^0.3.0-alpha.1` because the 0.3.0 core skips a plugin unless each such peer admits the running core. No plugin source change was needed; Web and GUI are covered by the static client-bundle and GUI contract gates, not yet by a live run. The released `dsh-tui@0.20.2` targets `0.2.2-rc.5`; `dsh-tui`'s main line validates `0.3.0-alpha.1`.
 
 Notes:
 
-- **TUI** requires a `dsh-tui` release whose DSH adapter supports the same host line. `dsh-tui@0.20.2` validates against DSH `0.2.2-rc.5`, maintains its own projection consumption, and mounts this package with `publish: false`. `${activity}` registers only when `ctx.tuiPrompt` is composed, which current DSH lines omit.
-- **Web UI** supports the `0.1.7-rc.2` and `0.2.x` (`0.2.0-rc.2` through `0.2.2-rc.5`, plus `0.2.3-alpha.4+` forward compatibility) client cohorts. On `0.2.0–0.2.2` the browser bundle builds against the shell seed table (`react`, `react/jsx-runtime`, `react-dom`, `@deepseek-ai/cordis`, `zod`, `@tanstack/react-virtual`, `@deepseek-ai/dsh-client-store`, `-ui-slots`, `-ui-primitives`, `-ui-dockkit`); on `0.2.3-alpha.4+` its sole runtime import (`react/jsx-runtime`) is served by `@deepseek-ai/dsh-client-ui-react`.
+- **TUI** requires a `dsh-tui` release whose DSH adapter supports the same host line. `dsh-tui@0.20.2` validates against DSH `0.2.2-rc.5` (and bundles `dsh-working-activity@^0.6.0` from npm); `dsh-tui`'s main line validates `0.3.0-alpha.1`. Both maintain their own projection consumption and mount this package with `publish: false`. `${activity}` registers only when `ctx.tuiPrompt` is composed, which current DSH lines omit.
+- **Web UI** supports the `0.1.7-rc.2`, `0.2.x` (`0.2.0-rc.2` through `0.2.2-rc.5`), and `0.3.0-alpha.1` client cohorts. On `0.2.0–0.2.2` the browser bundle builds against the shell seed table (`react`, `react/jsx-runtime`, `react-dom`, `react-dom/client`, `@deepseek-ai/cordis`, `zod`, `@tanstack/react-virtual`, `@deepseek-ai/dsh-client-store`, `-ui-slots`, `-ui-primitives`, `-ui-dockkit`). `0.3.0-alpha.1` keeps the same baseline but splits its suppliers: the shell seeds only `@deepseek-ai/cordis`, `zod`, and `@deepseek-ai/dsh-client-store`; the `immediately` row `@deepseek-ai/dsh-client-ui-react` provides `react`, `react/jsx-runtime`, `react-dom`, `react-dom/client`, and `@tanstack/react-virtual`; `-ui-slots` / `-ui-primitives` / `-ui-dockkit` are `immediately` rows answering their own names. The bundle's sole runtime import (`react/jsx-runtime`) is therefore served by `@deepseek-ai/dsh-client-ui-react` there.
+- **Node**: the plugin declares `engines` `^22.19 || >=24`; the DSH `0.3.0` host CLI itself requires Node `^24.22.3 || >=26.13.1` (its library packages declare no engines).
 - **Desktop GUI** shares the Web entry: `platform: "web"`, the same dock seat, and the same projection. React 19 is covered by the peer range; on `0.2.0–0.2.2` the plugin runs inside the kernel Web client (React `18.3.1`), not the GUI host's React 19 tree. Run `pnpm run verify:gui` to check the GUI contract (plugin-self checks always run; GUI checkout checks skip when absent).
 - **Legacy record consumers** (e.g. terminal UIs replaying session logs) can set `publish: true` on any supported line: ignorable plugin records on `0.2.x`, or legacy `activity/status` events backed by the registration shim on older lines.
 - **HUD availability** depends on host composition and log signals: `request/context`, `todo/write`, `goal/change`, `plan/mode`, `team/*`, and `subagent/catalog` exist on `0.1.2-alpha.2`; `job/*` and `agent/inbox/spliced` arrive on `0.1.7+` (absent on `0.1.2-alpha.2`). Missing sources render no badge—never a guessed value.
@@ -379,7 +380,7 @@ src/
   invariant.ts             optional dsh-invariants companion
   compat/
     session-events.ts      durable SessionEvent → ActivityEvent
-    session-store.ts       appendPluginRecord / pluginRecordOf lookup (0.2.0–0.2.3+)
+    session-store.ts       appendPluginRecord / pluginRecordOf lookup (0.2.0–0.3.0)
     assistant-stream.ts    live agent/assistant-stream frame → ActivityEvent
     tool-result.ts         tool/result call-id and failure readers
   client/
@@ -418,9 +419,10 @@ pnpm run verify:gui          # desktop GUI contract (plugin-self checks always r
 pnpm run prepublishOnly      # all publish gates
 pnpm run test:alpha2         # isolated 0.1.2-alpha.2 host fixture
 pnpm run test:rc2            # isolated 0.2.1-rc.2 host fixture
+pnpm run test:rc5            # isolated 0.2.2-rc.5 host fixture (npm latest)
 ```
 
-The main development graph is pinned to DSH `0.2.2-rc.5` (Cordis `4.1.0`, Schemastery `3.19.0`; frozen `@deepseek-ai/dsh-invariants@0.2.0-rc.2`). The `test:alpha2` and `test:rc2` fixtures each carry their own lockfile and published host graph so mutually exclusive peer sets never mix. A parent rebuild must be followed by a fixture reinstall (`pnpm run test:rc2` runs both).
+The main development graph is pinned to DSH `0.3.0-alpha.1` (npm dist-tag `alpha`; Cordis `4.2.0-alpha.4`, Schemastery `3.20.0-alpha.4`; frozen `@deepseek-ai/dsh-invariants@0.2.0-rc.2`, which has no newer release). The `test:alpha2`, `test:rc2`, and `test:rc5` fixtures each carry their own lockfile and published host graph so mutually exclusive peer sets never mix; `test:rc5` covers npm `latest` (`0.2.2-rc.5`). A parent rebuild must be followed by a fixture reinstall (`pnpm run test:rc2` / `test:rc5` run both).
 
 The client bundle is a closure-factory artifact loaded with `window.__ModuleLoader__.load({ id, factory })`, verified headlessly for loader contract, module-specifier purity against the RC2 seed table, declared client row, and dock registration + render branches.
 
@@ -454,7 +456,7 @@ That is the pre-`0.1.7-rc.2` `tool/result` correlation mismatch. Upgrade to the 
 <summary><b>A session fails to resume after enabling publish</b></summary>
 <br>
 
-On DSH `0.2.x` (`0.2.0-rc.2` through `0.2.2-rc.5` and `0.2.3-alpha`), published snapshots are ignorable plugin records and cannot block resume. On older corridors the plugin registers the legacy type in every reachable `dsh-session` copy; if a reader resolves a copy the plugin cannot reach, disable `publish`. First-party surfaces do not need it.
+On DSH `0.2.x` / `0.3.0` (`0.2.0-rc.2` through `0.3.0-alpha.1`), published snapshots are ignorable plugin records and cannot block resume. On older corridors the plugin registers the legacy type in every reachable `dsh-session` copy; if a reader resolves a copy the plugin cannot reach, disable `publish`. First-party surfaces do not need it.
 
 </details>
 

@@ -60,7 +60,7 @@ describe('projection definition corridors', () => {
     const ctx = new Context()
     try {
       await mountAgentLoopTestDependencies(ctx)
-      await ctx.plugin(AgentLoop, { agents: [] })
+      await ctx.plugin(AgentLoop, {})
       await ctx.plugin(WorkingActivity, { publish: false, lang: 'zh' })
       ctx.tools.register(defineTool({
         name: 'probe_echo',
@@ -79,6 +79,8 @@ describe('projection definition corridors', () => {
       const registry = (ctx as unknown as {
         sessionProjections: {
           onChanged(listener: (session: unknown, key: string, value: unknown) => void): () => void
+          /** DSH 0.3.0's read face; `snapshot` is its deprecated alias there and the only spelling before. */
+          getProjections?(session: unknown, keys?: readonly string[]): { values: Record<string, unknown> }
           snapshot(session: unknown, keys?: readonly string[]): { values: Record<string, unknown> }
           summaryKeys(): ReadonlySet<string>
           stateOf(session: unknown, key: string): unknown
@@ -110,7 +112,7 @@ describe('projection definition corridors', () => {
       await new Promise(resolve => setTimeout(resolve, 20))
       off()
 
-      const values = registry.snapshot(agent.session, [KEY]).values
+      const values = (registry.getProjections ?? registry.snapshot).call(registry, agent.session, [KEY]).values
       const wire = values[KEY] as Record<string, unknown> | undefined
       // Registered on this corridor's contract shape…
       expect(wire).toBeDefined()

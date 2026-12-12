@@ -27,9 +27,17 @@ import { transform } from 'lightningcss'
  * Source: `@deepseek-ai/dsh-web-frontend@0.2.1-rc.2`
  * `dist/assets/index-CN7NIWNw.js:190` (`function SZ(){return{...}}`). The 0.1.x
  * members `dsh-client-web-react`, `dsh-client-ui-attachment` and
- * `dsh-client-schema-form` are gone from that table; `dsh-client-ui-slots`
- * survives as a seed only (it is not a dsh-web-app runtime dependency and
- * declares no `dsh.client` boot row of its own).
+ * `dsh-client-schema-form` are gone from that table; on 0.2.x
+ * `dsh-client-ui-slots` survives as a seed only (it is not a dsh-web-app
+ * runtime dependency and declares no `dsh.client` boot row of its own).
+ *
+ * 0.3.0-alpha.1 keeps exactly this baseline but splits its suppliers: the
+ * shell's static table (`dsh-web-frontend@0.3.0-alpha.1`, `function rw()`)
+ * seeds only cordis, zod and dsh-client-store; the `immediately` row
+ * `dsh-client-ui-react` provides react, react/jsx-runtime, react-dom,
+ * react-dom/client and @tanstack/react-virtual (React 19); and ui-slots /
+ * ui-primitives / ui-dockkit are `immediately` rows answering their own names
+ * (upstream packages/client/web README, "The shared module table").
  */
 const PLATFORM_MODULES = [
   'react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@deepseek-ai/cordis',
