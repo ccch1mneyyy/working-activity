@@ -22,7 +22,7 @@
 
 | | |
 | --- | --- |
-| **Package** | `dsh-working-activity` (`v0.7.0`) |
+| **Package** | `dsh-working-activity` (`v0.7.1`) |
 | **Host** | DSH `0.1.0-rc.6` through `0.3.0-alpha.1` (main development line; npm `latest` is `0.2.2-rc.5`; see [Compatibility](#compatibility)) |
 | **Surfaces** | TUI (`dsh-tui`) · Web UI · desktop GUI (`deepseek-harness-desktop`) |
 | **Wire transport** | Session projection `workingActivity`; optional ignorable `plugin:working-activity/status` records |

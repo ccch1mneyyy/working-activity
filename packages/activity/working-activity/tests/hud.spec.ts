@@ -74,6 +74,15 @@ describe('workload badges', () => {
     expect(state.render(START + 100).line).toContain('2/5 待办')
   })
 
+  it('drops the last turn\'s todo progress once the host clears the list on the next turn', () => {
+    const state = tracker()
+    state.onEvent({ kind: 'todo-write', at: START + 100, counts: { done: 2, total: 3, inProgress: 0 } })
+    state.onEvent({ kind: 'turn-end', at: START + 200, interrupted: false })
+    expect(state.render(START + 200).line).toContain('2/3 待办')
+    state.onEvent({ kind: 'turn-start', at: START + 300 })
+    expect(state.render(START + 300).line).not.toContain('待办')
+  })
+
   it('shows running background jobs and drops them when settled', () => {
     const state = tracker()
     state.onEvent({

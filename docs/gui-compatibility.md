@@ -1,7 +1,7 @@
 # GUI 兼容性核查：deepseek-harness-desktop（Tauri）
 
 > 核查对象：`<dsh-gui-repo>`（`deepseek-harness-desktop@0.22.4`，checkout `4041db5c`）
-> 插件：`dsh-working-activity@0.7.0`（主开发基线已升级至 DSH `0.3.0-alpha.1`，全部 12 项框架 peer 在 `peerDependenciesMeta` 标为 `optional: true`）
+> 插件：`dsh-working-activity@0.7.1`（主开发基线已升级至 DSH `0.3.0-alpha.1`，全部 12 项框架 peer 在 `peerDependenciesMeta` 标为 `optional: true`）
 > 静态核查脚本：`packages/activity/working-activity/scripts/verify-gui-contract.mjs`
 > 结论：**客户端 bundle 不需要 GUI 专用适配代码**。GUI 的聊天面就是官方 DSH Web 客户端（iframe），与本包已适配的 WebUI 共用同一个 `dsh-client-modules` 冻结模块表和同一套 `dsh.client` 装配链；`platform: "web"`、seed externals、React peer、CSS Modules 注入、`conversation.input.dock` 均通过。
 > 运行时声明门禁也已通过：当前 peer 区间同时满足标准 pnpm/npm 语义与内核 `includePrerelease` 语义，覆盖 GUI 0.22.4 推荐内核 `0.2.0-rc.2`、已验证内核 `0.2.1-rc.2` / `0.2.2-rc.5`（npm `latest`，含 `dsh-tui@0.20.2` 验证基线）/ `0.3.0-alpha.1`（当前主基线，即原 `0.2.3` 线）与旧线 `0.1.7-rc.2`（§4/§6.1）。剩余风险是 GUI 未来换到 peer 区间之外的新内核线（如 `0.4.x`）时，内核会静默跳过本插件——发布前用脚本 `--strict-baseline` 复跑即可捕获。
@@ -19,7 +19,7 @@
 | 内嵌 Web 客户端 React | **18.3.1**（`0.2.0–0.2.2`）；`0.3.0-alpha.1`（原 `0.2.3-alpha.4+` 线）由独立 `immediately` 行 `dsh-client-ui-react` 提供（React `^19.3.1`），前端产物不再携带 React 版本 | 内核 `dsh-web-frontend` 产物内的 `version:"18.3.1"`（见 §3.3）；`0.3.0-alpha.1` 见 `dsh-client-ui-react` 行 |
 | 主开发 / TUI 验证基线 | `@deepseek-ai/dsh@0.3.0-alpha.1`（npm dist-tag `alpha`；Cordis `4.2.0-alpha.4`、Schemastery `3.20.0-alpha.4`；`dsh-tui` 主线验证目标）；npm `latest` `0.2.2-rc.5`（`dsh-tui@0.20.2` 目标）由 `test:rc5` 夹具覆盖 | `packages/activity/working-activity/package.json`；`packages/activity/working-activity-rc5-compat/package.json` |
 | 本地常见内核发现路径 | `~/.dsh-runtime/npm/(lib/)node_modules/@deepseek-ai/dsh`、`~/.dsh-runtime/backups/*`、`~/.local/npm/(lib/)node_modules/@deepseek-ai/dsh`、`%APPDATA%\npm\node_modules\@deepseek-ai\dsh`、`~/.dsh/dsh-runtimes/*` | `scripts/verify-gui-contract.mjs` `discoverCoreRoots()` |
-| 插件版本 | `dsh-working-activity@0.7.0` | `packages/activity/working-activity/package.json:4` |
+| 插件版本 | `dsh-working-activity@0.7.1` | `packages/activity/working-activity/package.json:4` |
 
 > GUI 的 catalog `0.2.1-alpha.1` 只用于 GUI 插件仓库的 typecheck/构建；GUI 运行时用的是用户机器上按资源清单下载的 DSH 内核，二者不要混为一谈。
 
@@ -161,7 +161,7 @@ working-activity 的 client bundle 实际只 `require("react/jsx-runtime")`（`l
 教训：这道门禁要求**每一个** `@deepseek-ai/dsh-*` peer 都接纳运行中的内核版本，冻结包 `@deepseek-ai/dsh-invariants` 也不例外——它没有比 `0.2.0-rc.2` 更新的发布，但若它的 peer 停在 `… || ^0.2.3-alpha.1`，整个插件会在 `0.3.0` 内核上被跳过。本次升级中 `verify-gui-contract.mjs` 正是抓到了这一点，因此 `dsh-invariants` 同样追加了 `|| ^0.3.0-alpha.1`。cordis `^4.2.0-alpha.1` 与 schemastery `^3.20.0-alpha.1` peer 已经接纳 `0.3.0` 图中的版本（`4.2.0-alpha.4` / `3.20.0-alpha.4`），无需改动。
 
 风险：只要 GUI 把推荐内核抬到 peer 区间之外的新线（如 `0.4.x`）或新的预发布线，或 peer 更新滞后于 GUI 基线（新增内核线时漏掉任何一个 `dsh-*` peer 也算），bundle 就会再次被静默跳过。发布前固定跑 `node scripts/verify-gui-contract.mjs --strict-baseline`；失败时按顺序选择：放宽 peer、显式声明 `engines.dsh`（覆盖 peer 判定）、或临时
-`dsh plugin --profile tauri allow-version dsh-working-activity@0.7.0 --dsh-version <核心版本> --accept-risk`
+`dsh plugin --profile tauri allow-version dsh-working-activity@0.7.1 --dsh-version <核心版本> --accept-risk`
 （逐版本豁免，不是长期方案）。
 
 ### 6.2 其它限制

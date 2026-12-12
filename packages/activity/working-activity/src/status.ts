@@ -667,6 +667,10 @@ export class ActivityTracker {
         this.streak = 0
         this.maxStreak = 0
         this.subagentCount = 0
+        // dsh-tool-todo drops its list on every turn/start (the next todo/write
+        // starts a new one), so the badge must not carry the last turn's counts.
+        this.todoDone = 0
+        this.todoTotal = 0
         this.clearWaitingReason()
         this.tokBuf = 0
         this.tokWindowStart = at
