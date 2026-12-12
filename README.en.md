@@ -31,7 +31,7 @@
 | Platform | npm package | Install command | Source |
 | --- | --- | --- | --- |
 | **pi CLI** | `pi-working-activity` (`v1.10.0`) | `pi install npm:pi-working-activity` | [`extensions/index.ts`](extensions/index.ts) |
-| **DeepSeek Harness (DSH)** | `dsh-working-activity` (`v0.7.0`) | `dsh plugin --profile <profile> add dsh-working-activity` | [`packages/activity/working-activity/`](packages/activity/working-activity/) |
+| **DeepSeek Harness (DSH)** | `dsh-working-activity` (`v0.7.1`) | `dsh plugin --profile <profile> add dsh-working-activity` | [`packages/activity/working-activity/`](packages/activity/working-activity/) |
 
 <p align="center">
   <sub>The DSH package is a self-mounting bundle covering TUI, Web UI, and desktop GUI—no manual mounting or runtime patches required.</sub><br>
@@ -96,7 +96,7 @@
 
 Both editions share the same phase rhythm—waiting, thinking, tool execution, and turn summary—and the same understated voice, while playing cleanly to each host's native APIs.
 
-| Dimension | pi edition (`pi-working-activity` `v1.10.0`) | DSH edition (`dsh-working-activity` `v0.7.0`) |
+| Dimension | pi edition (`pi-working-activity` `v1.10.0`) | DSH edition (`dsh-working-activity` `v0.7.1`) |
 | --- | --- | --- |
 | **Host & runtime** | pi CLI `>= 0.81.0` (full PI `1.8+` support), Node `>= 22.19.0`, zero-build TypeScript | DSH `0.1.0-rc.6`–`0.3.0-alpha.1` (main development line `0.3.0-alpha.1`; npm `latest` is `0.2.2-rc.5`), Node `^22.19 \|\| >= 24` (the DSH `0.3.0` host CLI itself requires `^24.22.3 \|\| >= 26.13.1`), Cordis plugin + Web bundle |
 | **Surfaces** | pi CLI terminal (plus `working-activity:status` event bus for extensions like `PiPilot`) | `dsh-tui`, DSH Web UI, desktop GUI (`deepseek-harness-desktop`) |

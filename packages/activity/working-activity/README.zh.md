@@ -22,7 +22,7 @@
 
 | | |
 | --- | --- |
-| **包名** | `dsh-working-activity` (`v0.7.0`) |
+| **包名** | `dsh-working-activity` (`v0.7.1`) |
 | **宿主** | DSH `0.1.0-rc.6` 至 `0.3.0-alpha.1`（主开发线；npm `latest` 为 `0.2.2-rc.5`；见[兼容性](#兼容性)） |
 | **界面** | TUI（`dsh-tui`） · Web UI · 桌面 GUI（`deepseek-harness-desktop`） |
 | **传输** | 会话投影 `workingActivity`；可选的 ignorable `plugin:working-activity/status` 记录 |

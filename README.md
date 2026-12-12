@@ -31,7 +31,7 @@
 | 平台 | npm 包 | 安装命令 | 源码 |
 | --- | --- | --- | --- |
 | **pi CLI** | `pi-working-activity` (`v1.10.0`) | `pi install npm:pi-working-activity` | [`extensions/index.ts`](extensions/index.ts) |
-| **DeepSeek Harness (DSH)** | `dsh-working-activity` (`v0.7.0`) | `dsh plugin --profile <profile> add dsh-working-activity` | [`packages/activity/working-activity/`](packages/activity/working-activity/) |
+| **DeepSeek Harness (DSH)** | `dsh-working-activity` (`v0.7.1`) | `dsh plugin --profile <profile> add dsh-working-activity` | [`packages/activity/working-activity/`](packages/activity/working-activity/) |
 
 <p align="center">
   <sub>DSH 版是自挂载 bundle，装进 profile 后直接覆盖 TUI、Web UI 与桌面 GUI，无需手动挂载或 runtime 补丁。</sub><br>
@@ -96,7 +96,7 @@
 
 两个版本共享同一套状态机节奏——等待、思考、跑工具、收尾摘要——以及克制的文案风格，但各自紧贴宿主的原生能力，不生搬硬套。
 
-| 维度 | pi 版（`pi-working-activity` `v1.10.0`） | DSH 版（`dsh-working-activity` `v0.7.0`） |
+| 维度 | pi 版（`pi-working-activity` `v1.10.0`） | DSH 版（`dsh-working-activity` `v0.7.1`） |
 | --- | --- | --- |
 | **宿主与运行时** | pi CLI `>= 0.81.0`（PI `1.8+` 完整特性），Node `>= 22.19.0`，无构建直载 TS | DSH `0.1.0-rc.6`–`0.3.0-alpha.1`（主开发线 `0.3.0-alpha.1`；npm `latest` 为 `0.2.2-rc.5`），Node `^22.19 \|\| >= 24`（DSH `0.3.0` 宿主 CLI 自身要求 `^24.22.3 \|\| >= 26.13.1`），Cordis 插件 + Web bundle |
 | **覆盖界面** | pi CLI 终端（并通过 `working-activity:status` 事件总线同步给 `PiPilot` 等扩展） | `dsh-tui`、DSH Web UI、桌面 GUI（`deepseek-harness-desktop`） |
