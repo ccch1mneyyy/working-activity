@@ -32,5 +32,5 @@
 - 两个包都经 GitHub Actions 的 `publish.yml` 用 npm 可信发布(OIDC)上传,不用令牌也不用一次性验证码:`gh workflow run publish.yml -f package=<包名>`;仍然只在被要求时发布
 - pi 版:semver 功能 minor,修 bug patch;发布前 `npm view pi-working-activity` 确认包名;工作流在**仓库根目录**跑 typecheck、test 后 `npm publish`
 - DSH 版:工作流在 `packages/activity/working-activity/` 内跑 test 与 `prepublishOnly` 门禁后 `npm publish`;发版前确认 `package.json` 的 version 与 repository 指向本仓库
-- 可信发布关系每个包登记一次:`npm trust github <包名> --file publish.yml --repo ccch1mneyyy/working-activity`(需要 npm 11.10+,账号已开两步验证)
+- 可信发布关系每个包登记一次:`npm trust github <包名> --file publish.yml --repo ccch1mneyyy/working-activity --env npm --allow-publish`(需要 npm 11.10+,账号已开两步验证)。发布作业绑定只允许 `main` 部署的 `npm` 环境,未合并的分支即使手动触发也发不了包
 - **两个 npm 包名不要改**:`pi-working-activity` 被 pi 用户直接安装,`dsh-working-activity` 被 dsh-cc-tui 依赖

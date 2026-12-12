@@ -4,8 +4,10 @@ name: publish
 # trusts this workflow, so no token or one-time password is involved. Releases
 # still happen only when someone asks for one:
 #   gh workflow run publish.yml -f package=dsh-working-activity
-# Each package's trusted relationship is registered once with
-#   npm trust github <package> --file publish.yml --repo ccch1mneyyy/working-activity
+# Each package's trusted relationship is registered once, bound to the `npm`
+# environment, which only deploys from main (a branch dispatched without review
+# cannot publish):
+#   npm trust github <package> --file publish.yml --repo ccch1mneyyy/working-activity --env npm --allow-publish
 on:
   workflow_dispatch:
     inputs:
@@ -30,6 +32,7 @@ jobs:
     if: inputs.package == 'dsh-working-activity'
     name: publish dsh-working-activity
     runs-on: ubuntu-latest
+    environment: npm
     timeout-minutes: 30
     defaults:
       run:
@@ -58,6 +61,7 @@ jobs:
     if: inputs.package == 'pi-working-activity'
     name: publish pi-working-activity
     runs-on: ubuntu-latest
+    environment: npm
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
